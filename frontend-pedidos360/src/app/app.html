@@ -88,21 +88,25 @@
   </header>
 
   <!-- MENÚ DE NAVEGACIÓN UNIFICADO (3 PESTAÑAS PARA ADMIN) -->
-  <nav class="sub-navbar" *ngIf="userRole === 'Admin'">
+  <nav class="sub-navbar" *ngIf="canManageOrders">
     <button [class.active]="activeTab === 'orders'" (click)="setTab('orders')">📦 Pedidos</button>
-    <button [class.active]="activeTab === 'catalog'" (click)="setTab('catalog')">🏷️ Catálogo</button>
-    <button [class.active]="activeTab === 'reports'" (click)="setTab('reports')">📊 Reportes &amp; Auditoría</button>
+    <button *ngIf="isAdmin" [class.active]="activeTab === 'catalog'" (click)="setTab('catalog')">🏷️ Catálogo</button>
+    <button *ngIf="isAdmin" [class.active]="activeTab === 'reports'" (click)="setTab('reports')">📊 Reportes &amp; Auditoría</button>
   </nav>
 
   <main class="content">
+    <section *ngIf="userRole === 'Sin rol'" class="create-card">
+      <h2>Acceso restringido</h2>
+      <p>Tu cuenta no tiene un rol autorizado en Pedidos360. Contacta al administrador del sistema.</p>
+    </section>
 
     <!-- VISTA DE CLIENTE / TIENDA -->
-    <section *ngIf="userRole !== 'Admin'">
+    <section *ngIf="userRole === 'Cliente'">
       <app-customer-view></app-customer-view>
     </section>
 
     <!-- TAB 1: GESTIÓN DE PEDIDOS (CON FILTRO POR EMPRESA Y BOTÓN DETALLE) -->
-    <section *ngIf="activeTab === 'orders' && userRole === 'Admin'">
+    <section *ngIf="activeTab === 'orders' && canManageOrders">
       <div class="actions-header">
         <div>
           <h2>Listado de Pedidos</h2>
@@ -110,7 +114,7 @@
         </div>
         <div class="header-buttons">
           <button class="btn-secondary" (click)="loadOrders()" title="Actualizar desde Neon DB">🔄 Sincronizar</button>
-          <button class="btn-primary" (click)="toggleCreateForm()">
+          <button *ngIf="isAdmin" class="btn-primary" (click)="toggleCreateForm()">
             {{ showCreateForm ? 'Cancelar' : '+ Nuevo Pedido' }}
           </button>
         </div>
@@ -162,7 +166,7 @@
       </div>
 
       <!-- FORMULARIO CREAR PEDIDO -->
-      <div *ngIf="showCreateForm" class="create-card">
+      <div *ngIf="showCreateForm && isAdmin" class="create-card">
         <h3>Crear Nuevo Pedido</h3>
         <div *ngIf="errorMessage" class="alert-error">
           ⚠️ {{ errorMessage }}
@@ -248,12 +252,12 @@
             <td class="actions-cell">
               <ng-container *ngIf="editingOrderId !== order.id">
                 <button type="button" class="btn-detail" (click)="openOrderDetail(order)">Detalle</button>
-                <button type="button" class="btn-edit" (click)="startEdit(order)">Editar</button>
-                <button *ngIf="order.estado !== 'ENTREGADO' && order.estado !== 'CANCELADO'" type="button" class="btn-status" (click)="advanceStatus(order)">
+                <button *ngIf="isAdmin" type="button" class="btn-edit" (click)="startEdit(order)">Editar</button>
+                <button *ngIf="canAdvanceOrder(order)" type="button" class="btn-status" (click)="advanceStatus(order)">
                   {{ order.estado === 'CREADO' ? 'Aceptar Pedido' : 'Avanzar Estado' }}
                 </button>
-                <button *ngIf="order.estado !== 'ENTREGADO' && order.estado !== 'CANCELADO'" type="button" class="btn-cancel-order" (click)="cancelOrder(order)">Cancelar</button>
-                <button type="button" class="btn-delete" (click)="deleteOrder(order.id)">Eliminar</button>
+                <button *ngIf="isAdmin && order.estado !== 'ENTREGADO' && order.estado !== 'CANCELADO'" type="button" class="btn-cancel-order" (click)="cancelOrder(order)">Cancelar</button>
+                <button *ngIf="isAdmin" type="button" class="btn-delete" (click)="deleteOrder(order.id)">Eliminar</button>
               </ng-container>
 
               <ng-container *ngIf="editingOrderId === order.id">

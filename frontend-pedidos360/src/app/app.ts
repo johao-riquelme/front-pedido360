@@ -2,8 +2,9 @@ import { Component, OnInit, inject, PLATFORM_ID, ChangeDetectorRef } from '@angu
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MsalService, MsalBroadcastService } from '@azure/msal-angular';
-import { InteractionStatus, AuthenticationResult } from '@azure/msal-browser';
-import { filter } from 'rxjs/operators';
+import { InteractionStatus } from '@azure/msal-browser';
+import { firstValueFrom } from 'rxjs';
+import { filter, finalize } from 'rxjs/operators';
 import { loginRequest } from './auth-config';
 import { OrdersService } from './services/orders.service';
 import { ExtendedOrder, OrderItemDetail, OrderStatus } from './models/order.model';
@@ -39,11 +40,12 @@ export class App implements OnInit {
   private ordersService = inject(OrdersService);
   private platformId = inject(PLATFORM_ID);
   private cdr = inject(ChangeDetectorRef);
+  private authReady = false;
 
   isLoggedIn = false;
   userName = '';
   userEmail = '';
-  userRole: 'Admin' | 'Client' = 'Client';
+  userRole: 'Admin' | 'Operador' | 'Cliente' | 'Sin rol' = 'Sin rol';
   activeTab = 'store';
 
   products: Product[] = [];
@@ -94,6 +96,7 @@ export class App implements OnInit {
   editCantidad = 1;
   editMonto = 0;
   editErrorMessage = '';
+  isSavingOrder = false;
 
   // Modal de Confirmación / Alerta
   showModal = false;
@@ -107,34 +110,55 @@ export class App implements OnInit {
 
     try {
       await this.msalService.instance.initialize();
-    } catch (e) {
-      console.warn('MSAL initialization warning:', e);
-    }
 
-    this.syncDatabase();
+      // Resolver el retorno de Microsoft antes de consultar la API.
+      const result = await firstValueFrom(
+        this.msalService.handleRedirectObservable()
+      );
 
-    this.msalService.handleRedirectObservable().subscribe({
-      next: (result: AuthenticationResult | null) => {
-        if (result && result.account) {
-          this.msalService.instance.setActiveAccount(result.account);
-        }
-        this.checkAccount();
+      if (result?.account) {
+        this.msalService.instance.setActiveAccount(result.account);
       }
-    });
 
-    this.msalBroadcastService.inProgress$
-      .pipe(filter((status: InteractionStatus) => status === InteractionStatus.None))
-      .subscribe(() => {
-        this.checkAccount();
-      });
+      // Esperar a que MSAL termine cualquier interacción de autenticación.
+      await firstValueFrom(
+        this.msalBroadcastService.inProgress$.pipe(
+          filter(status => status === InteractionStatus.None)
+        )
+      );
+
+      this.authReady = true;
+      this.checkAccount();
+
+      // Ejecutar la carga inicial una sola vez y con una cuenta activa.
+      if (this.isLoggedIn) {
+        this.syncDatabase();
+      }
+    } catch (err) {
+      this.authReady = false;
+      console.error('Error al inicializar la autenticación de Microsoft:', err);
+    }
+  }
+
+  get isAdmin(): boolean {
+    return this.authReady && this.isLoggedIn && this.userRole === 'Admin';
+  }
+
+  get canManageOrders(): boolean {
+    return this.authReady && this.isLoggedIn &&
+      (this.userRole === 'Admin' || this.userRole === 'Operador');
   }
 
   syncDatabase(): void {
+    // La tienda cliente carga sus propios datos.
+    if (!this.canManageOrders) return;
     this.loadOrders();
     this.loadProducts();
   }
 
   loadOrders(): void {
+    if (!this.canManageOrders) return;
+
     this.ordersService.getOrders().subscribe({
       next: (data) => {
         this.orders = (data || [])
@@ -153,6 +177,7 @@ export class App implements OnInit {
   }
 
   loadProducts(): void {
+    if (!this.canManageOrders) return;
     this.ordersService.getProducts().subscribe({
       next: (data) => {
         this.products = (data || []).sort((a, b) => a.id - b.id);
@@ -168,9 +193,10 @@ export class App implements OnInit {
   checkAccount(): void {
     if (!isPlatformBrowser(this.platformId)) return;
 
+    const accounts = this.msalService.instance.getAllAccounts();
     const activeAccount =
       this.msalService.instance.getActiveAccount() ||
-      this.msalService.instance.getAllAccounts()[0];
+      (accounts.length === 1 ? accounts[0] : null);
 
     if (activeAccount) {
       this.msalService.instance.setActiveAccount(activeAccount);
@@ -186,25 +212,31 @@ export class App implements OnInit {
       ).toLowerCase().trim();
       this.userEmail = rawEmail;
 
-      if (rawEmail.includes('joh.riquelme@duocuc.cl') || rawEmail.includes('johao.riquelme')) {
+      // Los roles provienen del ID token emitido por Microsoft Entra ID.
+      const roles = activeAccount.idTokenClaims?.roles ?? [];
+
+      if (roles.includes('Admin')) {
         this.userRole = 'Admin';
-        if (this.activeTab === 'store') this.activeTab = 'orders';
-      } else if (rawEmail.includes('mat.castanedaq@duocuc.cl')) {
-        this.userRole = 'Admin';
-        if (this.activeTab === 'store') this.activeTab = 'catalog';
-      } else if (rawEmail.includes('emi.parra@duocuc.cl')) {
-        this.userRole = 'Admin';
-        if (this.activeTab === 'store') this.activeTab = 'reports';
-      } else if (rawEmail.includes('ale.cortez@duocuc.cl')) {
-        this.userRole = 'Client';
+        if (!['orders', 'catalog', 'reports'].includes(this.activeTab)) {
+          this.activeTab = 'orders';
+        }
+      } else if (roles.includes('Operador')) {
+        this.userRole = 'Operador';
+        this.activeTab = 'orders';
+      } else if (roles.includes('Cliente')) {
+        this.userRole = 'Cliente';
         this.activeTab = 'store';
       } else {
-        this.userRole = 'Client';
+        this.userRole = 'Sin rol';
         this.activeTab = 'store';
       }
     } else {
       this.isLoggedIn = false;
-      this.userRole = 'Client';
+      this.userName = '';
+      this.userEmail = '';
+      this.orders = [];
+      this.products = [];
+      this.userRole = 'Sin rol';
       this.activeTab = 'store';
     }
 
@@ -212,6 +244,8 @@ export class App implements OnInit {
   }
 
   setTab(tab: string): void {
+    if (!this.canManageOrders) return;
+    if (tab !== 'orders' && !(this.isAdmin && ['catalog', 'reports'].includes(tab))) return;
     this.activeTab = tab;
     if (tab === 'reports' || tab === 'orders') {
       this.loadOrders();
@@ -222,6 +256,7 @@ export class App implements OnInit {
   }
 
   openOrderDetail(order: ExtendedOrder): void {
+    if (!this.canManageOrders) return;
     this.detailOrder = order;
     this.detailItems = this.extractOrderItems(order);
   }
@@ -339,6 +374,7 @@ export class App implements OnInit {
   }
 
   toggleCreateForm(): void {
+    if (!this.isAdmin) return;
     this.showCreateForm = !this.showCreateForm;
     this.errorMessage = '';
   }
@@ -353,6 +389,7 @@ export class App implements OnInit {
   }
 
   createOrder(): void {
+    if (!this.isAdmin) return;
     this.errorMessage = '';
     if (!this.newCliente || !this.newCliente.trim()) {
       this.errorMessage = 'Debe ingresar el nombre de la empresa o cliente.';
@@ -412,8 +449,17 @@ export class App implements OnInit {
     });
   }
 
+  canAdvanceOrder(order: ExtendedOrder): boolean {
+    if (!this.canManageOrders) return false;
+    const current = (order.estado || '').toUpperCase();
+    // Aceptar un pedido aún modifica stock desde Angular.
+    // Hasta trasladar esa operación al backend, solo Admin puede aceptarlo.
+    if (current === 'CREADO' && !this.isAdmin) return false;
+    return ['CREADO', 'PAGADO', 'ACEPTADO', 'EN_PREPARACIÓN', 'DESPACHADO'].includes(current);
+  }
+
   advanceStatus(order: ExtendedOrder): void {
-    if (!order.id) return;
+    if (!this.canAdvanceOrder(order) || !order.id) return;
 
     const current = (order.estado || '').toUpperCase();
     const sequence: Record<string, OrderStatus> = {
@@ -454,6 +500,7 @@ export class App implements OnInit {
   }
 
   cancelOrder(order: ExtendedOrder): void {
+    if (!this.isAdmin) return;
     if (!order.id) return;
     this.ordersService.updateStatus(order.id, 'CANCELADO').subscribe({
       next: () => {
@@ -468,6 +515,7 @@ export class App implements OnInit {
   }
 
   deleteOrder(id?: number): void {
+    if (!this.isAdmin) return;
     if (!id) return;
     this.openConfirmModal(
       'Confirmar Eliminación',
@@ -488,6 +536,7 @@ export class App implements OnInit {
   }
 
   startEdit(order: ExtendedOrder): void {
+    if (!this.isAdmin || this.isSavingOrder || !order.id) return;
     this.editingOrderId = order.id || null;
     this.editCliente = order.cliente;
     this.editProductId = order.productoId || (this.products[0]?.id || null);
@@ -511,19 +560,22 @@ export class App implements OnInit {
   }
 
   cancelEdit(): void {
+    if (this.isSavingOrder) return;
     this.editingOrderId = null;
     this.editErrorMessage = '';
   }
 
   saveEdit(order: ExtendedOrder): void {
+    if (!this.isAdmin || this.isSavingOrder || !order.id ||
+        this.editingOrderId !== order.id) return;
     this.editErrorMessage = '';
 
     if (!this.editCliente.trim()) {
       this.editErrorMessage = 'Debe ingresar una empresa o cliente válido.';
       return;
     }
-    if (!this.editCantidad || this.editCantidad <= 0) {
-      this.editErrorMessage = 'Debe ingresar una cantidad mayor a 0.';
+    if (!Number.isSafeInteger(this.editCantidad) || this.editCantidad <= 0) {
+      this.editErrorMessage = 'Debe ingresar una cantidad entera mayor a 0.';
       return;
     }
 
@@ -543,28 +595,37 @@ export class App implements OnInit {
       detalleProductos: prod ? `${prod.nombre} (x${this.editCantidad})` : order.detalleProductos
     };
 
-    if (order.id) {
-      this.ordersService.updateOrder(order.id, updatedOrder).subscribe({
-        next: () => {
-          this.logSessionEvent('OrderUpdated', `Pedido #${order.id} actualizado (${updatedOrder.cliente})`);
-          this.editingOrderId = null;
-          this.loadOrders();
-        },
-        error: () => {
-          Object.assign(order, updatedOrder);
-          this.editingOrderId = null;
-          this.cdr.detectChanges();
-        }
-      });
-    }
+    this.isSavingOrder = true;
+    this.ordersService.updateOrder(order.id, updatedOrder).pipe(
+      finalize(() => {
+        this.isSavingOrder = false;
+        this.cdr.markForCheck();
+      })
+    ).subscribe({
+      next: () => {
+        this.logSessionEvent('OrderUpdated', `Pedido #${order.id} actualizado (${updatedOrder.cliente})`);
+        this.editingOrderId = null;
+        this.loadOrders();
+        this.loadProducts();
+      },
+      error: (err) => {
+        console.error('Error al actualizar pedido:', err);
+        // Mantener el formulario y no alterar el pedido sin confirmación.
+        this.editErrorMessage = 'No se pudo confirmar la actualización. Verifica la conexión y sincroniza antes de reintentar.';
+        this.openAlertModal('Error al guardar', this.editErrorMessage);
+        this.cdr.markForCheck();
+      }
+    });
   }
 
   toggleProdForm(): void {
+    if (!this.isAdmin) return;
     this.showProdForm = !this.showProdForm;
     this.prodErrorMessage = '';
   }
 
   createProduct(): void {
+    if (!this.isAdmin) return;
     this.prodErrorMessage = '';
 
     if (!this.newProdNombre || !this.newProdNombre.trim()) {
@@ -618,6 +679,7 @@ export class App implements OnInit {
   }
 
   startEditProduct(prod: Product): void {
+    if (!this.isAdmin) return;
     this.editingProductId = prod.id;
     this.editProdNombre = prod.nombre;
     this.editProdCategoria = prod.categoria;
@@ -632,6 +694,7 @@ export class App implements OnInit {
   }
 
   saveEditProduct(prod: Product): void {
+    if (!this.isAdmin) return;
     if (
       !this.editProdNombre.trim() ||
       !this.editProdPrecio ||
@@ -667,6 +730,7 @@ export class App implements OnInit {
   }
 
   deleteProduct(id: number): void {
+    if (!this.isAdmin) return;
     const prod = this.products.find(p => p.id === id);
     if (!prod) return;
 
@@ -745,7 +809,16 @@ export class App implements OnInit {
   }
 
   login(): void {
-    this.msalService.loginRedirect(loginRequest);
+    if (!this.authReady) return;
+
+    const accounts = this.msalService.instance.getAllAccounts();
+    const request = !this.msalService.instance.getActiveAccount() && accounts.length > 1
+      ? { ...loginRequest, prompt: 'select_account' }
+      : loginRequest;
+
+    this.msalService.loginRedirect(request).subscribe({
+      error: err => console.error('Error al iniciar sesión con Microsoft:', err)
+    });
   }
 
   logout(): void {

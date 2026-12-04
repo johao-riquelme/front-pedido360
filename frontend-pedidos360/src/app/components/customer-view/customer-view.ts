@@ -9,6 +9,8 @@ import { orderSummary } from '../../utils/order-items.util';
 import { OrdersService } from '../../services/orders.service';
 import { PaymentService } from '../../services/payment.service';
 import { ToastService } from '../../services/toast.service';
+import { MsalService } from '@azure/msal-angular';
+import { AccountInfo } from '@azure/msal-browser';
 
 export interface ExtendedProduct extends Product {
   imagenUrl?: string;
@@ -36,13 +38,40 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
 
   private ordersService = inject(OrdersService);
   private paymentService = inject(PaymentService);
+  private readonly msal = inject(MsalService);
 
   readonly toastService = inject(ToastService);
 
-  private readonly empresaStorageKey = 'pedidos360_empresa_activa';
-  private readonly cartStorageKey = 'pedidos360_carrito_en_proceso';
-  private readonly pendingOrderStorageKey = 'pedidos360_orden_webpay_pendiente';
-  private readonly orderDetailsCacheKey = 'pedidos360_detalle_ordenes';
+  // Las claves se inicializan con la identidad de la cuenta activa de MSAL.
+  // No se reutilizan datos antiguos que no tienen un propietario identificado.
+  private accountNamespace = '';
+
+  private accountKey(account: AccountInfo): string {
+    return encodeURIComponent(JSON.stringify([
+      account.tenantId,
+      account.homeAccountId,
+      account.localAccountId
+    ]));
+  }
+
+  private hasActiveSession(): boolean {
+    const account = this.msal.instance.getActiveAccount();
+    return !!account && !!this.accountNamespace &&
+      this.accountKey(account) === this.accountNamespace;
+  }
+
+  private get empresaStorageKey(): string {
+    return `pedidos360_empresa_activa:${this.accountNamespace}`;
+  }
+  private get cartStorageKey(): string {
+    return `pedidos360_carrito_en_proceso:${this.accountNamespace}`;
+  }
+  private get pendingOrderStorageKey(): string {
+    return `pedidos360_orden_webpay_pendiente:${this.accountNamespace}`;
+  }
+  private get orderDetailsCacheKey(): string {
+    return `pedidos360_detalle_ordenes:${this.accountNamespace}`;
+  }
 
   private pendingCheckSubscription?: Subscription;
 
@@ -215,7 +244,13 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   );
 
   ngOnInit(): void {
+    const account = this.msal.instance.getActiveAccount();
+    if (!account || !account.homeAccountId || !account.tenantId || !account.localAccountId) {
+      this.errorMessage.set('No existe una sesión activa. Inicia sesión nuevamente.');
+      return;
+    }
 
+    this.accountNamespace = this.accountKey(account);
     this.restoreBrowserState();
     this.loadProducts();
     this.checkWebpayReturn();
@@ -242,7 +277,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     }
   > {
 
-    if (typeof window === 'undefined') return {};
+    if (typeof window === 'undefined' || !this.hasActiveSession()) return {};
     try {
 
       const raw = window.localStorage.getItem(
@@ -264,7 +299,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     cantidad: number,
     productoNombre: string
   ): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !this.hasActiveSession()) return;
     try {
 
       const cache = this.readOrderDetailsCache();
@@ -323,7 +358,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
       });
   }
   private restoreBrowserState(): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !this.hasActiveSession()) return;
     try {
       this.empresaNombre.set(
         window.localStorage.getItem(
@@ -375,7 +410,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   }
 
   private saveCart(): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !this.hasActiveSession()) return;
     try {
       window.sessionStorage.setItem(
         this.cartStorageKey,
@@ -408,7 +443,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     this.loadProducts();
   }
   checkWebpayReturn(): void {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !this.hasActiveSession()) return;
     const url = new URL(window.location.href);
     const params = url.searchParams;
     const payment = (params.get('payment') || '')
@@ -455,8 +490,10 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     );
   }
   loadProducts(): void {
+    if (!this.hasActiveSession()) return;
     this.ordersService.getProducts().subscribe({
       next: data => {
+        if (!this.hasActiveSession()) return;
         if (!Array.isArray(data)) {
           this.products.set([]);
           return;
@@ -483,8 +520,10 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   }
 
   loadOrders(): void {
+    if (!this.hasActiveSession()) return;
     this.ordersService.getOrders().subscribe({
       next: data => {
+        if (!this.hasActiveSession()) return;
         if (!Array.isArray(data)) {
           if (this.orders().length === 0) {
             this.orders.set([]);
@@ -564,6 +603,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   }
 
   addToCart(product: ExtendedProduct): void {
+    if (!this.hasActiveSession()) return;
 
     if (
       this.loading() ||
@@ -647,6 +687,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     });
   }
   requestCompanyChange(): void {
+    if (!this.hasActiveSession()) return;
 
     if (
       this.cart().length > 0 ||
@@ -665,6 +706,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   }
 
   confirmCompany(): void {
+    if (!this.hasActiveSession()) return;
 
     const company = this.companyDraft()
       .trim()
@@ -691,11 +733,11 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
 
     this.empresaNombre.set(company);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(
-        this.empresaStorageKey,
-        company
-      );
-
+      try {
+        window.localStorage.setItem(this.empresaStorageKey, company);
+      } catch (err) {
+        console.warn('No fue posible guardar la empresa:', err);
+      }
     }
     const product = this.pendingProduct();
     this.cancelCompanyModal();
@@ -715,6 +757,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     productId: number | undefined,
     delta: number
   ): void {
+    if (!this.hasActiveSession()) return;
 
     if (
       productId == null ||
@@ -729,7 +772,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     if (!item) return;
     const qty = item.quantity + delta;
 
-    if (qty > item.product.stock) {
+    if (delta > 0 && qty > item.product.stock) {
       this.errorMessage.set(
         `No puedes superar las ${item.product.stock} unidades disponibles.`
       );
@@ -781,6 +824,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     }
   }
   removeFromCart(productId?: number): void {
+    if (!this.hasActiveSession()) return;
 
     if (
       productId == null ||
@@ -809,6 +853,112 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   }
 
   payWithWebpay(): void {
+    if (!this.hasActiveSession() || this.loading() ||
+        this.paymentPending() || !this.cart().length) return;
+
+    this.loading.set(true);
+    this.errorMessage.set(null);
+
+    // Consultar el catálogo real antes de crear la orden.
+    this.ordersService.getProducts().pipe(take(1)).subscribe({
+      next: data => {
+        if (!this.hasActiveSession()) {
+          this.loading.set(false);
+          return;
+        }
+        if (!Array.isArray(data)) {
+          this.loading.set(false);
+          this.errorMessage.set('No se pudo verificar el catálogo. No se inició el pago.');
+          return;
+        }
+
+        const catalog: ExtendedProduct[] = data.map(p => ({
+          ...p,
+          imagenUrl: this.getRealProductImage(p),
+          descripcion: this.getProductDescription(p)
+        }));
+        this.products.set(catalog);
+        const updated: ExtendedCartItem[] = [];
+        const issues: string[] = [];
+        const seen = new Set<number>();
+        let priceChanged = false;
+        let total = 0;
+
+        for (const item of this.cart()) {
+          const id = item.product.id;
+          if (typeof id !== 'number' || !Number.isSafeInteger(id) ||
+              id <= 0 || seen.has(id)) {
+            issues.push('Hay productos inválidos o repetidos. Retíralos del carrito.');
+            updated.push(item);
+            continue;
+          }
+          seen.add(id);
+          const product = catalog.find(p => p.id === id);
+          if (!product) {
+            issues.push(`${item.product.nombre} ya no está disponible. Retíralo del carrito.`);
+            updated.push(item);
+            continue;
+          }
+          if (!Number.isSafeInteger(product.precio) || product.precio < 0 ||
+              !Number.isSafeInteger(product.stock) || product.stock < 0) {
+            issues.push(`No se pudo validar el precio o stock de ${product.nombre}.`);
+            updated.push(item);
+            continue;
+          }
+          updated.push({ product, quantity: item.quantity });
+          if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+            issues.push(`La cantidad de ${product.nombre} no es válida. Retíralo y agrégalo nuevamente.`);
+            continue;
+          }
+          if (item.quantity > product.stock) {
+            issues.push(`${product.nombre}: solo hay ${product.stock} unidades disponibles. Ajusta o retira el producto.`);
+          }
+          if (item.product.precio !== product.precio) priceChanged = true;
+          total += product.precio * item.quantity;
+        }
+
+        this.cart.set(updated);
+        this.saveCart();
+        this.loading.set(false);
+
+        if (issues.length) {
+          this.errorMessage.set(issues.join(' '));
+          return;
+        }
+        if (!Number.isSafeInteger(total) || total <= 0) {
+          this.errorMessage.set('El monto total no es válido para Webpay.');
+          return;
+        }
+        if (priceChanged) {
+          this.errorMessage.set('El precio de uno o más productos cambió. Revisa el nuevo total y confirma el pago nuevamente.');
+          return;
+        }
+
+        this.beginWebpayPayment();
+      },
+      error: () => {
+        this.loading.set(false);
+        if (this.hasActiveSession()) {
+          this.errorMessage.set('No se pudo comprobar el catálogo actualizado. Intenta nuevamente; no se inició el pago.');
+        }
+      }
+    });
+  }
+
+  private beginWebpayPayment(): void {
+    if (!this.hasActiveSession()) return;
+    // Una orden de la versión anterior no tiene identidad de propietario.
+    // No iniciar otro pago en esta pestaña hasta verificarla en el servidor.
+    try {
+      if (typeof window !== 'undefined' &&
+          window.sessionStorage.getItem('pedidos360_orden_webpay_pendiente')) {
+        this.errorMessage.set('Existe un pago pendiente de la versión anterior. Solicita su verificación antes de volver a pagar.');
+        return;
+      }
+    } catch {
+      this.errorMessage.set('No fue posible comprobar el almacenamiento de la sesión. No se inició el pago.');
+      return;
+    }
     if (
       this.loading() ||
       this.paymentPending() ||
@@ -858,6 +1008,10 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     };
     this.ordersService.createOrder(orderPayload).subscribe({
       next: createdOrder => {
+        if (!this.hasActiveSession()) {
+          this.loading.set(false);
+          return;
+        }
         if (createdOrder.id == null) {
           this.loading.set(false);
           this.errorMessage.set(
@@ -894,6 +1048,10 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
           .subscribe({
 
             next: (res: any) => {
+              if (!this.hasActiveSession()) {
+                this.loading.set(false);
+                return;
+              }
               const webpayUrl =
                 res?.url || res?.urlWebpay;
               const webpayToken =
