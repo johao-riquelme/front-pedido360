@@ -1,3 +1,96 @@
+<!-- NOTIFICACIONES ADMINISTRATIVAS -->
+
+@if (!isLoggedIn || userRole !== 'Cliente') {
+
+  <div
+    class="admin-toast-region"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+    style="
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 10000;
+      width: min(380px, calc(100vw - 32px));
+    "
+  >
+
+    @if (toastService.notificacion(); as toast) {
+
+      <div
+        style="
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          padding: 16px;
+          background: #ffffff;
+          color: #1f2937;
+          border-radius: 12px;
+          border-left: 5px solid;
+          box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+          overflow-wrap: anywhere;
+        "
+        [style.border-left-color]="
+          toast.tipo === 'error' ? '#dc2626' :
+          toast.tipo === 'warning' ? '#d97706' :
+          toast.tipo === 'info' ? '#2563eb' :
+          '#16a34a'
+        "
+      >
+
+        <span
+          aria-hidden="true"
+          style="font-size: 22px; font-weight: bold;"
+          [style.color]="
+            toast.tipo === 'error' ? '#dc2626' :
+            toast.tipo === 'warning' ? '#d97706' :
+            toast.tipo === 'info' ? '#2563eb' :
+            '#16a34a'
+          "
+        >
+          {{
+            toast.tipo === 'success' ? '✓' :
+            toast.tipo === 'info' ? 'i' : '!'
+          }}
+        </span>
+
+        <div style="flex: 1; min-width: 0;">
+
+          <strong style="display: block; margin-bottom: 5px;">
+            {{ toast.titulo }}
+          </strong>
+
+          <span style="font-size: 13px; line-height: 1.5;">
+            {{ toast.mensaje }}
+          </span>
+
+        </div>
+
+        <button
+          type="button"
+          aria-label="Cerrar notificación"
+          (click)="toastService.cerrar()"
+          style="
+            border: 0;
+            background: transparent;
+            color: #64748b;
+            font-size: 22px;
+            cursor: pointer;
+            padding: 0 4px;
+          "
+        >
+          ×
+        </button>
+
+      </div>
+
+    }
+
+  </div>
+
+}
+
 <!-- MODAL FLOTANTE DE CONFIRMACIÓN / ALERTA -->
 <div *ngIf="showModal" class="modal-backdrop-custom" (click)="closeModal()">
   <div class="modal-box-custom" (click)="$event.stopPropagation()">
@@ -5,7 +98,7 @@
     <p>{{ modalMessage }}</p>
     <div class="modal-actions-custom">
       <button *ngIf="modalType === 'confirm'" class="btn-cancel" (click)="closeModal()">Cancelar</button>
-      <button *ngIf="modalType === 'confirm'" class="btn-delete" (click)="executeModalAction()">Continuar</button>
+      <button *ngIf="modalType === 'confirm'" class="btn-delete" [disabled]="isMutationBusy" (click)="executeModalAction()">Continuar</button>
       <button *ngIf="modalType === 'alert'" class="btn-primary" (click)="closeModal()">Entendido</button>
     </div>
   </div>
@@ -101,7 +194,7 @@
     </section>
 
     <!-- VISTA DE CLIENTE / TIENDA -->
-    <section *ngIf="userRole === 'Cliente'">
+    <section *ngIf="isCustomer">
       <app-customer-view></app-customer-view>
     </section>
 
@@ -114,7 +207,12 @@
         </div>
         <div class="header-buttons">
           <button class="btn-secondary" (click)="loadOrders()" title="Actualizar desde Neon DB">🔄 Sincronizar</button>
-          <button *ngIf="isAdmin" class="btn-primary" (click)="toggleCreateForm()">
+          <button
+            *ngIf="isAdmin"
+            class="btn-primary"
+            [disabled]="isMutationBusy"
+            (click)="toggleCreateForm()"
+          >
             {{ showCreateForm ? 'Cancelar' : '+ Nuevo Pedido' }}
           </button>
         </div>
@@ -174,18 +272,33 @@
         <div class="form-inline">
           <input type="text" [(ngModel)]="newCliente" placeholder="Nombre de la Empresa / Cliente" />
 
-          <select [(ngModel)]="selectedProductId" (change)="onProductSelect()" class="select-prod">
+          <select [ngModel]="selectedProductId" (ngModelChange)="selectedProductId = $event; onProductSelect()" class="select-prod">
             <option [ngValue]="null" disabled selected>-- Selecciona Producto --</option>
             <option *ngFor="let p of products" [ngValue]="p.id">
               {{ p.nombre }} (${{ p.precio | number:'1.0-0' }} | Stock: {{ p.stock }})
             </option>
           </select>
 
-          <input type="number" [(ngModel)]="selectedCantidad" (input)="onProductSelect()" placeholder="Cant." min="1" style="max-width: 90px;" />
+          <input
+            type="number"
+            [ngModel]="selectedCantidad"
+            (ngModelChange)="selectedCantidad = $event; onProductSelect()"
+            placeholder="Cant."
+            min="1"
+            step="1"
+            style="max-width: 90px;"
+          />
 
           <input type="number" [(ngModel)]="newMonto" placeholder="Monto Total ($)" readonly class="input-readonly" />
 
-          <button class="btn-success" (click)="createOrder()">Guardar Pedido</button>
+          <button
+            type="button"
+            class="btn-success"
+            [disabled]="isMutationBusy"
+            (click)="createOrder()"
+          >
+            {{ isSavingOrder ? 'Guardando pedido...' : 'Guardar Pedido' }}
+          </button>
         </div>
       </div>
 
@@ -220,19 +333,62 @@
             </td>
 
             <!-- PRODUCTO Y CANTIDAD -->
+
             <td *ngIf="editingOrderId !== order.id">
               <strong>{{ getOrderSummaryLabel(order) }}</strong>
             </td>
+
             <td *ngIf="editingOrderId === order.id">
-              <select [(ngModel)]="editProductId" (change)="onEditProductOrCantidadChange()" class="select-prod input-edit" style="margin-bottom: 4px;">
-                <option *ngFor="let p of products" [ngValue]="p.id">
-                  {{ p.nombre }} (${{ p.precio | number:'1.0-0' }} | Stock: {{ p.stock }})
-                </option>
-              </select>
-              <input type="number" [(ngModel)]="editCantidad" (input)="onEditProductOrCantidadChange()" placeholder="Cant." min="1" style="width: 75px;" class="input-edit" />
-              <div *ngIf="editErrorMessage" style="color: #dc2626; font-size: 11px; font-weight: bold; margin-top: 2px;">
-                ⚠️ {{ editErrorMessage }}
+
+              <ng-container *ngIf="editOrderItemsAllowed; else originalOrderItems">
+
+                <select
+                  [ngModel]="editProductId"
+                  (ngModelChange)="editProductId = $event; onEditProductOrCantidadChange()"
+                  class="select-prod input-edit"
+                  style="margin-bottom: 4px;"
+                >
+                  <option [ngValue]="null" disabled>
+                    -- Selecciona Producto --
+                  </option>
+
+                  <option *ngFor="let p of products" [ngValue]="p.id">
+                    {{ p.nombre }}
+                    (${{ p.precio | number:'1.0-0' }} | Stock: {{ p.stock }})
+                  </option>
+                </select>
+
+                <input
+                  type="number"
+                  [ngModel]="editCantidad"
+                  (ngModelChange)="editCantidad = $event; onEditProductOrCantidadChange()"
+                  placeholder="Cant."
+                  min="1"
+                  step="1"
+                  style="width: 75px;"
+                  class="input-edit"
+                />
+
+              </ng-container>
+
+              <ng-template #originalOrderItems>
+                <strong>
+                  {{ getOrderSummaryLabel(order) }}
+                </strong>
+
+                <small class="sub-meta">
+                  Se conserva el detalle original.
+                </small>
+              </ng-template>
+
+              <div
+                *ngIf="editErrorMessage"
+                role="alert"
+                style="color: #dc2626; font-size: 11px; font-weight: bold; margin-top: 2px;"
+              >
+                {{ editErrorMessage }}
               </div>
+
             </td>
 
             <!-- MONTO TOTAL -->
@@ -252,17 +408,39 @@
             <td class="actions-cell">
               <ng-container *ngIf="editingOrderId !== order.id">
                 <button type="button" class="btn-detail" (click)="openOrderDetail(order)">Detalle</button>
-                <button *ngIf="isAdmin" type="button" class="btn-edit" (click)="startEdit(order)">Editar</button>
-                <button *ngIf="canAdvanceOrder(order)" type="button" class="btn-status" (click)="advanceStatus(order)">
+                <button
+                  *ngIf="isAdmin"
+                  type="button"
+                  class="btn-edit"
+                  [disabled]="isMutationBusy"
+                  (click)="startEdit(order)"
+                >
+                  Editar
+                </button>
+                <button *ngIf="canAdvanceOrder(order)" type="button" class="btn-status" [disabled]="isMutationBusy" (click)="advanceStatus(order)">
                   {{ order.estado === 'CREADO' ? 'Aceptar Pedido' : 'Avanzar Estado' }}
                 </button>
-                <button *ngIf="isAdmin && order.estado !== 'ENTREGADO' && order.estado !== 'CANCELADO'" type="button" class="btn-cancel-order" (click)="cancelOrder(order)">Cancelar</button>
-                <button *ngIf="isAdmin" type="button" class="btn-delete" (click)="deleteOrder(order.id)">Eliminar</button>
+                <button *ngIf="isAdmin && order.estado !== 'ENTREGADO' && order.estado !== 'CANCELADO'" type="button" class="btn-cancel-order" [disabled]="isMutationBusy" (click)="cancelOrder(order)">Cancelar</button>
+                <button *ngIf="isAdmin" type="button" class="btn-delete" [disabled]="isMutationBusy" (click)="deleteOrder(order.id)">Eliminar</button>
               </ng-container>
 
               <ng-container *ngIf="editingOrderId === order.id">
-                <button type="button" class="btn-success" (click)="saveEdit(order)">Guardar</button>
-                <button type="button" class="btn-cancel" (click)="cancelEdit()">Cancelar</button>
+                <button
+                  type="button"
+                  class="btn-success"
+                  [disabled]="isMutationBusy"
+                  (click)="saveEdit(order)"
+                >
+                  {{ isSavingOrder ? 'Guardando...' : 'Guardar' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-cancel"
+                  [disabled]="isMutationBusy"
+                  (click)="cancelEdit()"
+                >
+                  Cancelar
+                </button>
               </ng-container>
             </td>
           </tr>
@@ -271,7 +449,7 @@
     </section>
 
     <!-- TAB 2: CATÁLOGO DE PRODUCTOS (CON URL DE IMAGEN Y VISTA PREVIA) -->
-    <section *ngIf="activeTab === 'catalog' && userRole === 'Admin'">
+    <section *ngIf="activeTab === 'catalog' && isAdmin">
       <div class="actions-header">
         <div>
           <h2>Catálogo de Productos y Stock</h2>
@@ -279,7 +457,11 @@
         </div>
         <div class="header-buttons">
           <button class="btn-secondary" (click)="loadProducts()">🔄 Sincronizar</button>
-          <button class="btn-primary" (click)="toggleProdForm()">
+          <button
+            class="btn-primary"
+            [disabled]="isMutationBusy"
+            (click)="toggleProdForm()"
+          >
             {{ showProdForm ? 'Cancelar' : '+ Agregar Producto' }}
           </button>
         </div>
@@ -299,8 +481,8 @@
               <input type="text" [(ngModel)]="newProdCategoria" placeholder="Categoría (ej: Electrónica, Accesorios)" />
             </div>
             <div class="form-row-2">
-              <input type="number" [(ngModel)]="newProdPrecio" placeholder="Precio Unitario ($) *" min="1" />
-              <input type="number" [(ngModel)]="newProdStock" placeholder="Stock Inicial *" min="0" />
+              <input type="number" [(ngModel)]="newProdPrecio" placeholder="Precio Unitario ($) *" min="1" step="1" />
+              <input type="number" [(ngModel)]="newProdStock" placeholder="Stock Inicial *" min="0" step="1" />
             </div>
             <input
               type="url"
@@ -313,7 +495,7 @@
               placeholder="Descripción breve visible en la tarjeta del cliente (opcional)"
             />
             <div class="form-submit-row">
-              <button class="btn-success" [disabled]="isSavingProduct" (click)="createProduct()">
+              <button class="btn-success" [disabled]="isMutationBusy" (click)="createProduct()">
                 {{ isSavingProduct ? 'Guardando en Neon DB...' : 'Guardar Producto' }}
               </button>
             </div>
@@ -368,8 +550,15 @@
                 <span class="stock-tag" [class.low-stock]="p.stock < 15">{{ p.stock }} un.</span>
               </td>
               <td class="actions-cell">
-                <button class="btn-edit" (click)="startEditProduct(p)">Editar</button>
-                <button class="btn-delete" (click)="deleteProduct(p.id)">Eliminar</button>
+                <button
+                  type="button"
+                  class="btn-edit"
+                  [disabled]="isMutationBusy"
+                  (click)="startEditProduct(p)"
+                >
+                  Editar
+                </button>
+                <button class="btn-delete" [disabled]="isMutationBusy" (click)="deleteProduct(p.id)">Eliminar</button>
               </td>
             </ng-container>
 
@@ -390,11 +579,33 @@
                 <input type="text" [(ngModel)]="editProdDescripcion" placeholder="Descripción" class="input-edit" />
               </td>
               <td><input type="text" [(ngModel)]="editProdCategoria" class="input-edit" /></td>
-              <td><input type="number" [(ngModel)]="editProdPrecio" class="input-edit" style="width: 100px;" /></td>
-              <td><input type="number" [(ngModel)]="editProdStock" class="input-edit" style="width: 75px;" /></td>
+              <td><input type="number" [(ngModel)]="editProdPrecio" min="1" step="1" class="input-edit" style="width: 100px;" /></td>
+              <td><input type="number" [(ngModel)]="editProdStock" min="0" step="1" class="input-edit" style="width: 75px;" /></td>
               <td class="actions-cell">
-                <button class="btn-success" (click)="saveEditProduct(p)">Guardar</button>
-                <button class="btn-cancel" (click)="cancelEditProduct()">Cancelar</button>
+                <div
+                  *ngIf="editProdErrorMessage"
+                  class="alert-error"
+                  role="alert"
+                >
+                  {{ editProdErrorMessage }}
+                </div>
+
+                <button
+                  type="button"
+                  class="btn-success"
+                  [disabled]="isMutationBusy"
+                  (click)="saveEditProduct(p)"
+                >
+                  {{ isSavingProduct ? 'Guardando...' : 'Guardar' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-cancel"
+                  [disabled]="isMutationBusy"
+                  (click)="cancelEditProduct()"
+                >
+                  Cancelar
+                </button>
               </td>
             </ng-container>
           </tr>
@@ -403,7 +614,7 @@
     </section>
 
     <!-- TAB 3: REPORTES, KPIS & AUDITORÍA UNIFICADOS (100% NEON DB) -->
-    <section *ngIf="activeTab === 'reports' && userRole === 'Admin'">
+    <section *ngIf="activeTab === 'reports' && isAdmin">
       <div class="actions-header">
         <div>
           <h2>Reportes, KPIs &amp; Auditoría de Eventos</h2>

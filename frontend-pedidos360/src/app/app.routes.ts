@@ -1,13 +1,18 @@
 import { Routes } from '@angular/router';
-import { MsalGuard } from '@azure/msal-angular';
-import { CustomerViewComponent } from './components/customer-view/customer-view';
 
 export const routes: Routes = [
-  { path: '', redirectTo: 'customer', pathMatch: 'full' },
+  {
+    path: '',
+    pathMatch: 'full',
+    children: []
+  },
   {
     path: 'customer',
-    component: CustomerViewComponent,
-    canActivate: [MsalGuard]
+    pathMatch: 'full',
+    children: []
   },
-  { path: '**', redirectTo: 'customer' }
+  {
+    path: '**',
+    redirectTo: 'customer'
+  }
 ];

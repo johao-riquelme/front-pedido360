@@ -1,3 +1,17 @@
+import {
+  calculateCartTotal,
+  countCartItems,
+  validateCheckoutCart
+} from '../../utils/cart-checkout.util';
+
+import {
+  productImage,
+  productDescription,
+  listProductCategories,
+  filterCatalogProducts
+} from '../../utils/product-view.util';
+
+import { firstValueFrom as paymentFirstValue } from 'rxjs';
 import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
 import { interval, Subscription } from 'rxjs';
 import { take } from 'rxjs/operators';
@@ -54,9 +68,24 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     ]));
   }
 
+  private isCustomerAccount(account: AccountInfo | null): boolean {
+
+    if (!account) return false;
+
+    const roles = account.idTokenClaims?.roles;
+
+    return Array.isArray(roles) &&
+      roles.includes('Cliente') &&
+      !roles.includes('Admin') &&
+      !roles.includes('Operador');
+  }
+
   private hasActiveSession(): boolean {
     const account = this.msal.instance.getActiveAccount();
-    return !!account && !!this.accountNamespace &&
+
+    return !!account &&
+      !!this.accountNamespace &&
+      this.isCustomerAccount(account) &&
       this.accountKey(account) === this.accountNamespace;
   }
 
@@ -98,120 +127,23 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   paymentReturnDetected = signal(false);
   paymentNotice = signal<string | null>(null);
 
-  getRealProductImage(product: any): string {
-
-    if (
-      product?.imagenUrl &&
-      product.imagenUrl.startsWith('http') &&
-      !product.imagenUrl.includes('picsum')
-    ) {
-      return product.imagenUrl;
-    }
-
-    const name = (product?.nombre || '').toLowerCase();
-
-    if (
-      name.includes('mouse') ||
-      name.includes('ratón') ||
-      name.includes('raton')
-    ) {
-      return 'https://images.unsplash.com/photo-1615663245857-ac93bb7c39e7?w=800&auto=format&fit=crop&q=80';
-    }
-
-    if (
-      name.includes('teclado') ||
-      name.includes('keyboard')
-    ) {
-      return 'https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=800&auto=format&fit=crop&q=80';
-    }
-
-    if (
-      name.includes('laptop') ||
-      name.includes('notebook') ||
-      name.includes('macbook') ||
-      name.includes('computador')
-    ) {
-      return 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=800&auto=format&fit=crop&q=80';
-    }
-
-    if (
-      name.includes('monitor') ||
-      name.includes('pantalla')
-    ) {
-      return 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=800&auto=format&fit=crop&q=80';
-    }
-
-    if (
-      name.includes('audifono') ||
-      name.includes('headphone') ||
-      name.includes('auricular')
-    ) {
-      return 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800&auto=format&fit=crop&q=80';
-    }
-
-    if (
-      name.includes('silla') ||
-      name.includes('chair')
-    ) {
-      return 'https://images.unsplash.com/photo-1580481072645-022f9a6d1270?w=800&auto=format&fit=crop&q=80';
-    }
-
-    return 'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=800&auto=format&fit=crop&q=80';
+  getRealProductImage(product: Partial<Product> | null | undefined): string {
+    return productImage(product, 'customer');
   }
-  getProductDescription(product: any): string {
-    if (product?.descripcion) {
-      return product.descripcion;
-    }
-    const name = (product?.nombre || '').toLowerCase();
-    if (name.includes('mouse')) {
-      return 'Sensor óptico de alta precisión, diseño ergonómico y conexión inalámbrica 2.4GHz de baja latencia.';
-    }
-    if (name.includes('teclado')) {
-      return 'Switches mecánicos de alta durabilidad, retroiluminación y estructura reforzada para uso intensivo.';
-    }
-    if (
-      name.includes('laptop') ||
-      name.includes('notebook')
-    ) {
-      return 'Procesador de alto rendimiento, pantalla FHD y batería de larga duración ideal para trabajo corporativo.';
-    }
-
-    if (name.includes('monitor')) {
-      return 'Panel IPS con colores nítidos, tasa de refresco fluida y filtro de protección ocular para largas jornadas.';
-    }
-
-    if (name.includes('audifono')) {
-      return 'Aislamiento acústico pasivo, micrófono HD integrado y almohadillas confortables de memoria.';
-    }
-
-    return 'Equipamiento tecnológico corporativo de alta calidad con garantía y soporte directo.';
-
+  getProductDescription(product: Partial<Product> | null | undefined): string {
+    return productDescription(product);
   }
   categories = computed(() =>
-    Array.from(new Set(
-      this.products()
-        .map(p => p.categoria?.trim())
-        .filter((c): c is string => !!c)
-    )).sort((a, b) => a.localeCompare(b, 'es'))
+    listProductCategories(this.products())
   );
 
-  filteredProducts = computed(() => {
-    const query = this.searchQuery().toLowerCase().trim();
-    const category = this.selectedCategory();
-
-    return this.products().filter(p => {
-      const nombre = (p.nombre || '').toLowerCase();
-      const categoria = (p.categoria || '').toLowerCase();
-
-      return (
-        nombre.includes(query) ||
-        categoria.includes(query)
-      ) && (
-        !category ||
-        p.categoria === category
-      );
-    });
-  });
+  filteredProducts = computed(() =>
+    filterCatalogProducts(
+      this.products(),
+      this.searchQuery(),
+      this.selectedCategory()
+    )
+  );
 
   myCompanyOrders = computed(() => {
 
@@ -229,24 +161,26 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   });
 
   totalAmount = computed(() =>
-    this.cart().reduce(
-      (sum, item) =>
-        sum + (item.product.precio || 0) * item.quantity,
-      0
-    )
+    calculateCartTotal(this.cart())
   );
 
   totalItemsCount = computed(() =>
-    this.cart().reduce(
-      (sum, item) => sum + item.quantity,
-      0
-    )
+    countCartItems(this.cart())
   );
 
   ngOnInit(): void {
     const account = this.msal.instance.getActiveAccount();
     if (!account || !account.homeAccountId || !account.tenantId || !account.localAccountId) {
       this.errorMessage.set('No existe una sesión activa. Inicia sesión nuevamente.');
+      return;
+    }
+
+    if (!this.isCustomerAccount(account)) {
+
+      this.errorMessage.set(
+        'La cuenta activa no tiene permisos para acceder a la tienda.'
+      );
+
       return;
     }
 
@@ -264,7 +198,13 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
 
 
   ngOnDestroy(): void {
+
+    // Invalidar las respuestas pendientes de esta instancia.
+    this.accountNamespace = '';
+
     this.pendingCheckSubscription?.unsubscribe();
+    this.pendingCheckSubscription = undefined;
+
     this.toastService.cerrar();
   }
 
@@ -331,8 +271,10 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   private startPendingOrderPolling(): void {
 
     if (
+      !this.hasActiveSession() ||
       this.pendingCheckSubscription ||
-      !this.paymentPending()
+      !this.paymentPending() ||
+      this.lastOrderId() === null
     ) return;
 
     this.pendingCheckSubscription = interval(2500)
@@ -340,6 +282,13 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
       .subscribe({
 
         next: () => {
+
+          if (!this.hasActiveSession()) {
+            this.pendingCheckSubscription?.unsubscribe();
+            this.pendingCheckSubscription = undefined;
+            return;
+          }
+
           if (this.paymentPending()) {
             this.loadOrders();
           } else {
@@ -349,6 +298,9 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
         },
         complete: () => {
           this.pendingCheckSubscription = undefined;
+
+          if (!this.hasActiveSession()) return;
+
           if (this.paymentPending()) {
             this.paymentNotice.set(
               'El pedido aún no figura como PAGADO. Tu carrito está protegido. Puedes usar «Sincronizar DB» para volver a consultar el servidor.'
@@ -357,8 +309,75 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
         }
       });
   }
+  private restorePendingPayment(): boolean {
+
+    if (
+      typeof window === 'undefined' ||
+      !this.hasActiveSession()
+    ) {
+      return false;
+    }
+
+    try {
+
+      const stored = window.sessionStorage.getItem(
+        this.pendingOrderStorageKey
+      );
+
+      if (stored === null) {
+        return false;
+      }
+
+      this.paymentPending.set(true);
+
+      const id = Number(stored);
+
+      if (Number.isSafeInteger(id) && id > 0) {
+
+        this.lastOrderId.set(id);
+
+        this.paymentNotice.set(
+          `Existe un pedido #${id} pendiente de verificacion. Confirma su estado antes de realizar otra compra.`
+        );
+
+      } else {
+
+        this.lastOrderId.set(null);
+
+        this.paymentNotice.set(
+          'Existe una solicitud de compra cuyo resultado no se pudo confirmar. Solicita la revision del pedido antes de iniciar otro pago.'
+        );
+
+      }
+
+      return true;
+
+    } catch (err) {
+
+      console.error(
+        'Error al recuperar pago pendiente:',
+        err
+      );
+
+      this.paymentPending.set(true);
+
+      this.paymentNotice.set(
+        'No fue posible comprobar los pagos pendientes. Solicita una revision antes de volver a comprar.'
+      );
+
+      return true;
+    }
+  }
+
   private restoreBrowserState(): void {
-    if (typeof window === 'undefined' || !this.hasActiveSession()) return;
+
+    if (
+      typeof window === 'undefined' ||
+      !this.hasActiveSession()
+    ) return;
+
+    this.restorePendingPayment();
+
     try {
       this.empresaNombre.set(
         window.localStorage.getItem(
@@ -382,23 +401,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
           );
         }
       }
-      const pendingId = Number(
-        window.sessionStorage.getItem(
-          this.pendingOrderStorageKey
-        )
-      );
 
-      if (
-        pendingId > 0 &&
-        Number.isFinite(pendingId)
-      ) {
-        this.lastOrderId.set(pendingId);
-        this.paymentPending.set(true);
-        this.paymentNotice.set(
-          `Hay un pago pendiente de verificación para la orden #${pendingId}. Revisa su estado antes de modificar el carrito.`
-        );
-
-      }
 
     } catch (err) {
 
@@ -506,6 +509,8 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
         this.products.set(mapped);
       },
       error: err => {
+        if (!this.hasActiveSession()) return;
+
         console.error('Error productos:', err);
         if (this.products().length === 0) {
           this.errorMessage.set(
@@ -540,6 +545,8 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
         this.verifyPendingOrder(formatted);
       },
       error: err => {
+        if (!this.hasActiveSession()) return;
+
         console.error('Error pedidos:', err);
         if (this.orders().length === 0) {
           this.errorMessage.set(
@@ -552,7 +559,11 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
   private verifyPendingOrder(
     allOrders: ExtendedOrder[]
   ): void {
-    if (!this.paymentPending()) return;
+
+    if (
+      this.loading() ||
+      !this.paymentPending()
+    ) return;
     const orderId = this.lastOrderId();
     if (orderId == null) return;
     const order = allOrders.find(
@@ -852,6 +863,31 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
 
   }
 
+  verifyPendingPayment(): void {
+
+    if (
+      !this.hasActiveSession() ||
+      this.loading() ||
+      !this.paymentPending()
+    ) return;
+
+    if (this.lastOrderId() === null) {
+
+      this.paymentNotice.set(
+        'No existe un identificador confirmado del pedido. Solicita al administrador revisar la compra registrada antes de volver a pagar.'
+      );
+
+      return;
+    }
+
+    this.paymentNotice.set(
+      `Consultando el estado del pedido #${this.lastOrderId()}...`
+    );
+
+    this.loadOrders();
+    this.startPendingOrderPolling();
+  }
+
   payWithWebpay(): void {
     if (!this.hasActiveSession() || this.loading() ||
         this.paymentPending() || !this.cart().length) return;
@@ -878,44 +914,15 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
           descripcion: this.getProductDescription(p)
         }));
         this.products.set(catalog);
-        const updated: ExtendedCartItem[] = [];
-        const issues: string[] = [];
-        const seen = new Set<number>();
-        let priceChanged = false;
-        let total = 0;
-
-        for (const item of this.cart()) {
-          const id = item.product.id;
-          if (typeof id !== 'number' || !Number.isSafeInteger(id) ||
-              id <= 0 || seen.has(id)) {
-            issues.push('Hay productos inválidos o repetidos. Retíralos del carrito.');
-            updated.push(item);
-            continue;
-          }
-          seen.add(id);
-          const product = catalog.find(p => p.id === id);
-          if (!product) {
-            issues.push(`${item.product.nombre} ya no está disponible. Retíralo del carrito.`);
-            updated.push(item);
-            continue;
-          }
-          if (!Number.isSafeInteger(product.precio) || product.precio < 0 ||
-              !Number.isSafeInteger(product.stock) || product.stock < 0) {
-            issues.push(`No se pudo validar el precio o stock de ${product.nombre}.`);
-            updated.push(item);
-            continue;
-          }
-          updated.push({ product, quantity: item.quantity });
-          if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
-            issues.push(`La cantidad de ${product.nombre} no es válida. Retíralo y agrégalo nuevamente.`);
-            continue;
-          }
-          if (item.quantity > product.stock) {
-            issues.push(`${product.nombre}: solo hay ${product.stock} unidades disponibles. Ajusta o retira el producto.`);
-          }
-          if (item.product.precio !== product.precio) priceChanged = true;
-          total += product.precio * item.quantity;
-        }
+        const {
+          updated,
+          issues,
+          priceChanged,
+          total
+        } = validateCheckoutCart(
+          this.cart(),
+          catalog
+        );
 
         this.cart.set(updated);
         this.saveCart();
@@ -934,7 +941,7 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
           return;
         }
 
-        this.beginWebpayPayment();
+        void this.beginWebpayPayment();
       },
       error: () => {
         this.loading.set(false);
@@ -945,55 +952,81 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
     });
   }
 
-  private beginWebpayPayment(): void {
-    if (!this.hasActiveSession()) return;
-    // Una orden de la versión anterior no tiene identidad de propietario.
-    // No iniciar otro pago en esta pestaña hasta verificarla en el servidor.
-    try {
-      if (typeof window !== 'undefined' &&
-          window.sessionStorage.getItem('pedidos360_orden_webpay_pendiente')) {
-        this.errorMessage.set('Existe un pago pendiente de la versión anterior. Solicita su verificación antes de volver a pagar.');
-        return;
-      }
-    } catch {
-      this.errorMessage.set('No fue posible comprobar el almacenamiento de la sesión. No se inició el pago.');
-      return;
-    }
+  private async beginWebpayPayment(): Promise<void> {
+
     if (
+      !this.hasActiveSession() ||
       this.loading() ||
       this.paymentPending() ||
-      this.cart().length === 0
+      !this.cart().length
     ) return;
-    if (!this.empresaNombre().trim()) {
+
+    if (typeof window === 'undefined') return;
+
+    try {
+
+      if (
+        window.sessionStorage.getItem(
+          'pedidos360_orden_webpay_pendiente'
+        )
+      ) {
+
+        this.errorMessage.set(
+          'Existe un pago pendiente de la version anterior. Solicita su verificacion antes de volver a pagar.'
+        );
+
+        return;
+      }
+
+    } catch {
+
+      this.errorMessage.set(
+        'No fue posible comprobar el almacenamiento de la sesion. No se inicio el pago.'
+      );
+
+      return;
+    }
+
+    if (this.restorePendingPayment()) return;
+
+    const clienteClean = this.empresaNombre().trim();
+
+    if (!clienteClean) {
+
       this.errorMessage.set(
         'Debes seleccionar una empresa antes de realizar el pago.'
       );
+
       return;
     }
-    this.loading.set(true);
-    this.errorMessage.set(null);
-    const clienteClean = this.empresaNombre().trim();
+
     const montoTotal = this.totalAmount();
     const cantidadTotal = this.totalItemsCount();
-    const detalleString = JSON.stringify(
 
-      this.cart().map(item => ({
-        productId: item.product.id,
-        nombre: item.product.nombre,
-        quantity: item.quantity,
-        price: item.product.precio
-      }))
-    );
+    if (
+      !Number.isSafeInteger(montoTotal) ||
+      montoTotal <= 0 ||
+      !Number.isSafeInteger(cantidadTotal) ||
+      cantidadTotal <= 0
+    ) {
+
+      this.errorMessage.set(
+        'El monto o cantidad del pedido no es valido.'
+      );
+
+      return;
+    }
+
+    const items = this.cart().map(item => ({
+      productId: item.product.id,
+      nombre: item.product.nombre,
+      quantity: item.quantity,
+      price: item.product.precio
+    }));
 
     const firstItem = this.cart()[0];
-    this.saveOrderDetailToCache(
-      undefined,
-      clienteClean,
-      montoTotal,
-      detalleString,
-      cantidadTotal,
-      firstItem.product.nombre
-    );
+
+    const detalleString = JSON.stringify(items);
 
     const orderPayload: ExtendedOrder = {
       cliente: clienteClean,
@@ -1006,118 +1039,182 @@ export class CustomerViewComponent implements OnInit, OnDestroy {
       metodoPago: 'Webpay Transbank',
       detalleProductos: detalleString
     };
-    this.ordersService.createOrder(orderPayload).subscribe({
-      next: createdOrder => {
-        if (!this.hasActiveSession()) {
-          this.loading.set(false);
-          return;
-        }
-        if (createdOrder.id == null) {
-          this.loading.set(false);
-          this.errorMessage.set(
-            'La API no devolvió el ID del pedido. No se inició Webpay.'
-          );
-          return;
-        }
-        this.lastOrderId.set(
-          Number(createdOrder.id)
+
+    const pendingKey = this.pendingOrderStorageKey;
+
+    this.loading.set(true);
+    this.errorMessage.set(null);
+    this.paymentNotice.set(null);
+    this.lastOrderId.set(null);
+
+    // Guardar una marca antes de enviar el POST.
+    // Si se pierde la respuesta, no se crea otro pedido automaticamente.
+
+    try {
+
+      window.sessionStorage.setItem(
+        this.cartStorageKey,
+        JSON.stringify(this.cart())
+      );
+
+      window.sessionStorage.setItem(
+        pendingKey,
+        'CREACION_NO_CONFIRMADA'
+      );
+
+    } catch (err) {
+
+      this.loading.set(false);
+
+      console.error(
+        'Error al proteger el pedido:',
+        err
+      );
+
+      this.errorMessage.set(
+        'No fue posible proteger el carrito. No se envio el pedido al servidor.'
+      );
+
+      return;
+    }
+
+    this.paymentPending.set(true);
+
+    let orderId: number | null = null;
+    let redirectStarted = false;
+
+    try {
+
+      const createdOrder = await paymentFirstValue(
+        this.ordersService.createOrder(orderPayload)
+      );
+
+      const receivedId = Number(createdOrder?.id);
+
+      if (
+        !Number.isSafeInteger(receivedId) ||
+        receivedId <= 0
+      ) {
+
+        throw new Error(
+          'La API no devolvio un identificador valido.'
         );
 
-        this.saveOrderDetailToCache(
-          Number(createdOrder.id),
-          clienteClean,
-          montoTotal,
-          detalleString,
-          cantidadTotal,
-          firstItem.product.nombre
-        );
-
-        const paymentPayload = {
-          orderId: createdOrder.id,
-          amount: montoTotal,
-          totalAmount: montoTotal,
-          items: this.cart().map(item => ({
-            productId: item.product.id,
-            quantity: item.quantity,
-            price: item.product.precio
-          }))
-        };
-
-        this.paymentService
-          .initiateWebpay(paymentPayload)
-          .subscribe({
-
-            next: (res: any) => {
-              if (!this.hasActiveSession()) {
-                this.loading.set(false);
-                return;
-              }
-              const webpayUrl =
-                res?.url || res?.urlWebpay;
-              const webpayToken =
-                res?.token || res?.token_ws;
-              if (
-                !webpayUrl ||
-                !webpayToken
-              ) {
-                this.loading.set(false);
-                this.errorMessage.set(
-                  'Webpay no devolvió una URL y token válidos. No se confirmó el pago.'
-                );
-                return;
-              }
-              this.paymentPending.set(true);
-              this.saveCart();
-              if (typeof window !== 'undefined') {
-                window.sessionStorage.setItem(
-                  this.pendingOrderStorageKey,
-                  String(createdOrder.id)
-                );
-
-              }
-              try {
-
-                this.paymentService.redirectToWebpay(
-                  webpayUrl,
-                  webpayToken
-                );
-
-              } catch (err) {
-                this.paymentPending.set(false);
-                this.loading.set(false);
-                if (typeof window !== 'undefined') {
-                  window.sessionStorage.removeItem(
-                    this.pendingOrderStorageKey
-                  );
-                }
-                this.errorMessage.set(
-                  'No fue posible redirigir a Webpay. No se confirmó el pago.'
-                );
-              }
-            },
-            error: err => {
-              this.loading.set(false);
-              console.error(
-                'Error Webpay API:',
-                err
-              );
-              this.errorMessage.set(
-                'Error al iniciar Webpay. No se confirmó el pago y se conservó el carrito.'
-              );
-            }
-          });
-      },
-      error: err => {
-        this.loading.set(false);
-        console.error(
-          'Error orden Neon DB:',
-          err
-        );
-        this.errorMessage.set(
-          'No se pudo registrar la orden en Neon DB.'
-        );
       }
-    });
+
+      orderId = receivedId;
+
+      if (this.hasActiveSession()) {
+        this.lastOrderId.set(orderId);
+      }
+
+      // Guardar el ID inmediatamente despues de crear el pedido,
+      // antes de solicitar una transaccion a Webpay.
+
+      window.sessionStorage.setItem(
+        pendingKey,
+        String(orderId)
+      );
+
+      if (!this.hasActiveSession()) return;
+
+      this.saveOrderDetailToCache(
+        orderId,
+        clienteClean,
+        montoTotal,
+        detalleString,
+        cantidadTotal,
+        firstItem.product.nombre
+      );
+
+      this.paymentNotice.set(
+        `Pedido #${orderId} registrado. Iniciando Webpay.`
+      );
+
+      const paymentPayload = {
+        orderId,
+        amount: montoTotal,
+        totalAmount: montoTotal,
+        items: items.map(item => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          price: item.price
+        }))
+      };
+
+      const res: any = await paymentFirstValue(
+        this.paymentService.initiateWebpay(
+          paymentPayload
+        )
+      );
+
+      if (!this.hasActiveSession()) return;
+
+      const webpayUrl = res?.url || res?.urlWebpay;
+      const webpayToken = res?.token || res?.token_ws;
+
+      if (!webpayUrl || !webpayToken) {
+
+        throw new Error(
+          'Webpay no devolvio una URL y token validos.'
+        );
+
+      }
+
+      this.paymentService.redirectToWebpay(
+        webpayUrl,
+        webpayToken
+      );
+
+      redirectStarted = true;
+
+    } catch (err) {
+
+      console.error(
+        'Error durante el proceso de compra:',
+        err
+      );
+
+      if (this.hasActiveSession()) {
+
+        this.paymentPending.set(true);
+
+        if (orderId !== null) {
+
+          this.errorMessage.set(
+            `El pedido #${orderId} fue registrado, pero el pago no pudo confirmarse. Verifica su estado antes de volver a comprar.`
+          );
+
+        } else {
+
+          this.errorMessage.set(
+            'No se pudo confirmar si el pedido fue registrado. El carrito se conserva y se requiere verificar el resultado antes de iniciar otra compra.'
+          );
+
+        }
+
+        this.paymentNotice.set(
+          this.errorMessage()
+        );
+
+      }
+
+    } finally {
+
+      this.loading.set(false);
+
+      if (
+        !redirectStarted &&
+        this.hasActiveSession() &&
+        this.paymentPending() &&
+        this.lastOrderId() !== null
+      ) {
+
+        this.startPendingOrderPolling();
+
+      }
+
+    }
   }
   closeSuccessModal(): void {
     this.orderSuccess.set(false);

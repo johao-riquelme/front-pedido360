@@ -380,8 +380,8 @@
               <button
                 type="button"
                 class="btn btn-danger btn-lg w-100 fw-bold py-3 shadow btn-webpay-official rounded-3"
-                [disabled]="loading() || paymentPending() || cart().length === 0"
-                (click)="payWithWebpay()">
+                [disabled]="loading() || (!paymentPending() && cart().length === 0)"
+                (click)="paymentPending() ? verifyPendingPayment() : payWithWebpay()">
                 @if (loading()) {
                   <span class="spinner-border spinner-border-sm me-2"></span>
                   Conectando con Transbank...
