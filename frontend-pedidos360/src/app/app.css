@@ -96,7 +96,8 @@
 }
 
 /* Centrar secciones de Admin sin afectar el ancho completo de app-customer-view */
-.content > section:has(.actions-header) {
+.content > section:has(.actions-header),
+.content > section[appReportsView] {
   max-width: 1280px;
   margin: 0 auto;
   padding: 28px 32px;

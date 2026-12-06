@@ -1,0 +1,196 @@
+/* Estilos originales de Pedidos360 para reportes. */
+.actions-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.actions-header h2 {
+  margin: 0 0 4px 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.section-subtitle {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #64748b;
+}
+button {
+  font-family: inherit;
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-success,
+.btn-detail,
+.btn-edit,
+.btn-status,
+.btn-cancel-order,
+.btn-delete,
+.btn-cancel,
+.btn-clear-filter {
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-secondary {
+  background-color: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  padding: 9px 16px;
+  font-size: 0.875rem;
+}
+
+.btn-secondary:hover {
+  background-color: #f8fafc;
+}
+.create-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+.create-card h3 {
+  margin: 0 0 14px 0;
+  font-size: 1.05rem;
+  color: #0f172a;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.kpi-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.kpi-card h4 {
+  margin: 0 0 8px 0;
+  font-size: 0.82rem;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.kpi-value {
+  margin: 0 0 4px 0;
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.kpi-sub {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.audit-section {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+}
+
+.audit-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.audit-section-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.audit-count-badge {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.timeline-item {
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background-color: #f8fafc;
+}
+
+.timeline-badge {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #2563eb;
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.timeline-badge.session-badge {
+  background-color: #16a34a;
+}
+
+.timeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.origin-pill {
+  margin-left: 8px;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #dbeafe;
+  color: #1e40af;
+  font-weight: 600;
+}
+
+.origin-pill.session-pill {
+  background-color: #dcfce7;
+  color: #166534;
+}
+
+.event-time {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.event-detail {
+  margin: 4px 0;
+  font-size: 0.86rem;
+  color: #334155;
+}
+
+.event-user {
+  font-size: 0.78rem;
+  color: #64748b;
+}

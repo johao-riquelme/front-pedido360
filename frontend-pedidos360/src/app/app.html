@@ -614,70 +614,13 @@
     </section>
 
     <!-- TAB 3: REPORTES, KPIS & AUDITORÍA UNIFICADOS (100% NEON DB) -->
-    <section *ngIf="activeTab === 'reports' && isAdmin">
-      <div class="actions-header">
-        <div>
-          <h2>Reportes, KPIs &amp; Auditoría de Eventos</h2>
-          <p class="section-subtitle">Métricas y estados actuales de pedidos desde Neon PostgreSQL</p>
-        </div>
-        <button class="btn-secondary" (click)="syncDatabase()">🔄 Actualizar Datos</button>
-      </div>
-
-      <!-- INDICADORES CLAVE REALES -->
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <h4>Ventas Totales (Válidas)</h4>
-          <p class="kpi-value">${{ getTotalSales() | number:'1.0-0' }}</p>
-          <span class="kpi-sub">{{ validOrders.length }} pedidos no cancelados</span>
-        </div>
-        <div class="kpi-card">
-          <h4>Pedidos Activos</h4>
-          <p class="kpi-value">{{ getActiveOrdersCount() }}</p>
-          <span class="kpi-sub">En proceso de atención / despacho</span>
-        </div>
-        <div class="kpi-card">
-          <h4>Pagados / Entregados</h4>
-          <p class="kpi-value">{{ getCompletedOrdersCount() }}</p>
-          <span class="kpi-sub">Transacciones confirmadas en DB</span>
-        </div>
-        <div class="kpi-card">
-          <h4>Ticket Promedio</h4>
-          <p class="kpi-value">${{ getAverageTicket() | number:'1.0-0' }}</p>
-          <span class="kpi-sub">Promedio por orden corporativa</span>
-        </div>
-      </div>
-
-      <!-- AUDITORÍA DE EVENTOS DE NEGOCIO INTEGRADA -->
-      <app-messaging-dashboard></app-messaging-dashboard>
-      <div class="audit-section">
-        <div class="audit-section-header">
-          <h3>🛡️ Estados de pedidos y actividad de sesión</h3>
-          <span class="audit-count-badge">{{ unifiedAuditLogs.length }} registros mostrados</span>
-        </div>
-
-        <div *ngIf="unifiedAuditLogs.length === 0" class="create-card">
-          No hay registros para mostrar.
-        </div>
-
-        <div class="timeline">
-          <div class="timeline-item" *ngFor="let log of unifiedAuditLogs">
-            <div class="timeline-badge" [class.session-badge]="log.origen === 'SESION'"></div>
-            <div class="timeline-content" style="width: 100%;">
-              <div class="timeline-header">
-                <div>
-                  <strong class="event-name">{{ log.evento }}</strong>
-                  <span class="origin-pill" [class.session-pill]="log.origen === 'SESION'">
-                    {{ log.origen === 'SESION' ? 'Acción de sesión' : 'Estado actual · Neon' }}
-                  </span>
-                </div>
-                <span class="event-time">{{ log.timestamp }}</span>
-              </div>
-              <p class="event-detail">{{ log.detalle }}</p>
-              <span class="event-user">Empresa / Actor: <strong>{{ log.usuario }}</strong></span>
-            </div>
-          </div>
-        </div>
-      </div>
+    <section
+      *ngIf="activeTab === 'reports' && isAdmin"
+      appReportsView
+      [orders]="orders"
+      [sessionAuditLogs]="sessionAuditLogs"
+      [orderSummary]="reportOrderSummary"
+      (refresh)="syncDatabase()">
     </section>
 
   </main>

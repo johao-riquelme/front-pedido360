@@ -1,3 +1,5 @@
+import { OrderAdminService, type OrderAdminContext } from './services/order-admin.service';
+import { ProductAdminService, type ProductAdminContext } from './services/product-admin.service';
 import { productImage, fallbackProductImage } from './utils/product-view.util';
 import { ToastService } from './services/toast.service';
 import { Component, OnInit, inject, PLATFORM_ID, ChangeDetectorRef, DestroyRef } from '@angular/core';
@@ -6,31 +8,21 @@ import { FormsModule } from '@angular/forms';
 import { MsalService, MsalBroadcastService } from '@azure/msal-angular';
 import { AccountInfo, InteractionStatus } from '@azure/msal-browser';
 import { firstValueFrom, Subject } from 'rxjs';
-import { filter, finalize, takeUntil } from 'rxjs/operators';
+import { filter, takeUntil } from 'rxjs/operators';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { loginRequest } from './auth-config';
 import { OrdersService } from './services/orders.service';
-import { ExtendedOrder, OrderItemDetail, OrderStatus } from './models/order.model';
+import { ExtendedOrder, OrderItemDetail } from './models/order.model';
 import { Product } from './models/product.model';
 
-import {
-  calculateOrderTotal,
-  validateOrderSelection,
-  validateProductForm
-} from './utils/form-validation.util';
+
 import { resolveOrderItems, orderSummary } from './utils/order-items.util';
 import { CustomerViewComponent } from './components/customer-view/customer-view';
-import { MessagingDashboardComponent } from './components/messaging-dashboard/messaging-dashboard';
+import { ReportsViewComponent } from './components/reports-view/reports-view';
 
 import {
   listCompanies,
-  filterOrders,
-  getValidOrders,
-  sumOrderAmounts,
-  countActiveOrders,
-  countCompletedOrders,
-  averageOrderAmount,
-  mergeOrderAuditLogs
+  filterOrders
 } from './utils/order-view.util';
 
 import type { AuditLog } from './utils/order-view.util';
@@ -44,7 +36,7 @@ export type { AuditLog } from './utils/order-view.util';
     CommonModule,
     FormsModule,
     CustomerViewComponent,
-    MessagingDashboardComponent
+    ReportsViewComponent
   ],
   templateUrl: './app.html',
   styleUrl: './app.css'
@@ -53,6 +45,8 @@ export class App implements OnInit {
   private msalService = inject(MsalService);
   private msalBroadcastService = inject(MsalBroadcastService);
   private ordersService = inject(OrdersService);
+  private readonly orderAdmin = inject(OrderAdminService);
+  private readonly productAdmin = inject(ProductAdminService);
   private platformId = inject(PLATFORM_ID);
   private cdr = inject(ChangeDetectorRef);
   private authReady = false;
@@ -497,6 +491,9 @@ export class App implements OnInit {
     img.src = fallbackProductImage('admin');
   }
 
+  readonly reportOrderSummary = (order: ExtendedOrder): string =>
+    this.getOrderSummaryLabel(order);
+
   private logSessionEvent(evento: string, detalle: string): void {
     this.sessionAuditLogs.unshift({
       id: `ses-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -617,932 +614,124 @@ export class App implements OnInit {
     }
   }
 
+
+  private get orderAdminContext(): OrderAdminContext {
+    const app = this;
+
+    return {
+      state: this,
+      cdr: this.cdr,
+      sessionEnded$: this.sessionEnded$,
+
+      get editingOrderSnapshot() {
+        return app.editingOrderSnapshot;
+      },
+
+      set editingOrderSnapshot(value: ExtendedOrder | null) {
+        app.editingOrderSnapshot = value;
+      },
+
+      hasCurrentSession: () => this.hasCurrentSession(),
+      canEditOrderItems: order => this.canEditOrderItems(order),
+      logSessionEvent: (evento, detalle) =>
+        this.logSessionEvent(evento, detalle),
+      notifySuccess: (titulo, mensaje) =>
+        this.notifySuccess(titulo, mensaje),
+      runMutation: (type, action) =>
+        this.runMutation(type, action)
+    };
+  }
+
   toggleCreateForm(): void {
-    if (!this.isAdmin || this.isMutationBusy) return;
-    this.showCreateForm = !this.showCreateForm;
-    this.errorMessage = '';
+    this.orderAdmin.toggleCreateForm(this.orderAdminContext);
   }
 
   onProductSelect(): void {
-    const prod = this.products.find(
-      p => p.id === this.selectedProductId
-    );
-
-    this.newMonto = calculateOrderTotal(
-      prod,
-      this.selectedCantidad
-    );
+    this.orderAdmin.onProductSelect(this.orderAdminContext);
   }
 
   createOrder(): void {
-
-    if (!this.isAdmin || this.isMutationBusy) return;
-
-    this.errorMessage = '';
-
-    if (!this.newCliente.trim()) {
-      this.errorMessage =
-        'Debe ingresar el nombre de la empresa o cliente.';
-      return;
-    }
-
-    const prod = this.products.find(
-      p => p.id === this.selectedProductId
-    );
-
-    if (!prod) {
-      this.errorMessage =
-        'Debe seleccionar un producto existente del catalogo.';
-      return;
-    }
-
-    const validation = validateOrderSelection(
-      prod,
-      this.selectedCantidad
-    );
-
-    if (validation.ok === false) {
-      this.errorMessage = validation.error;
-      return;
-    }
-
-    const calculatedMonto = validation.total;
-
-    const newOrderPayload: ExtendedOrder = {
-      cliente: this.newCliente.trim(),
-      monto: calculatedMonto,
-      estado: 'CREADO',
-      fecha: new Date().toISOString().split('T')[0],
-      productoId: prod.id,
-      productoNombre: prod.nombre,
-      cantidad: this.selectedCantidad,
-      detalleProductos:
-        `${prod.nombre} (x${this.selectedCantidad})`
-    };
-
-    this.isSavingOrder = true;
-
-    this.ordersService.createOrder(newOrderPayload).pipe(
-      takeUntil(this.sessionEnded$),
-      finalize(() => {
-        this.isSavingOrder = false;
-        this.cdr.markForCheck();
-      })
-    ).subscribe({
-
-      next: (createdOrder) => {
-        if (!this.hasCurrentSession()) return;
-
-        this.logSessionEvent(
-          'OrderCreated',
-          `Pedido #${createdOrder.id} creado para ${createdOrder.cliente} por $${calculatedMonto.toLocaleString('es-CL')}`
-        );
-
-        this.newCliente = '';
-        this.selectedProductId = null;
-        this.selectedCantidad = 1;
-        this.newMonto = null;
-        this.showCreateForm = false;
-
-        this.notifySuccess('Pedido creado', 'El pedido fue registrado correctamente.');
-
-        this.loadOrders();
-      },
-
-      error: (err) => {
-        if (!this.hasCurrentSession()) return;
-        this.errorMessage =
-          'No se pudo confirmar el registro del pedido. Sincroniza antes de volver a intentarlo.';
-
-        console.error(err);
-        this.cdr.markForCheck();
-      }
-
-    });
+    this.orderAdmin.createOrder(this.orderAdminContext);
   }
 
   canAdvanceOrder(order: ExtendedOrder): boolean {
-    if (!this.canManageOrders) return false;
-    const current = (order.estado || '').toUpperCase();
-    // Aceptar un pedido aún modifica stock desde Angular.
-    // Hasta trasladar esa operación al backend, solo Admin puede aceptarlo.
-    if (current === 'CREADO' && !this.isAdmin) return false;
-    return ['CREADO', 'PAGADO', 'ACEPTADO', 'EN_PREPARACIÓN', 'DESPACHADO'].includes(current);
+    return this.orderAdmin.canAdvanceOrder(this.orderAdminContext, order);
   }
 
   advanceStatus(order: ExtendedOrder): void {
-
-    if (
-      this.isMutationBusy ||
-      !this.canAdvanceOrder(order) ||
-      !order.id
-    ) {
-      return;
-    }
-
-    const id = order.id;
-
-    const currentOrder = this.orders.find(
-      item => item.id === id
-    );
-
-    if (
-      !currentOrder ||
-      currentOrder.estado !== order.estado
-    ) {
-      return;
-    }
-
-    const current =
-      (currentOrder.estado || '').toUpperCase();
-
-    const sequence: Record<string, OrderStatus> = {
-      'CREADO': 'ACEPTADO',
-      'PAGADO': 'EN_PREPARACIÓN',
-      'ACEPTADO': 'EN_PREPARACIÓN',
-      'EN_PREPARACIÓN': 'DESPACHADO',
-      'DESPACHADO': 'ENTREGADO'
-    };
-
-    const nextState = sequence[current];
-
-    if (!nextState) return;
-
-    void this.runMutation('order', async () => {
-
-      let stockSyncFailed = false;
-
-      try {
-
-        await firstValueFrom(
-          this.ordersService.updateStatus(id, nextState)
-        );
-
-        if (!this.hasCurrentSession()) return;
-
-      } catch (err) {
-
-        console.error('Error al actualizar estado:', err);
-
-        this.openAlertModal(
-          'Error de sincronizacion',
-          `No se pudo confirmar el estado del Pedido #${id}. Sincronice antes de reintentar.`
-        );
-
-        return;
-      }
-
-      // Actualizar la vista despues de la respuesta del backend.
-
-      this.orders = this.orders.map(item =>
-        item.id === id
-          ? { ...item, estado: nextState }
-          : item
-      );
-
-      this.logSessionEvent(
-        `Order${nextState}`,
-        `Pedido #${id} (${currentOrder.cliente}) cambio de ${current} a ${nextState}`
-      );
-
-      // Conservar temporalmente la logica existente de stock.
-      // Debe confirmarse posteriormente con el backend.
-
-      if (
-        nextState === 'ACEPTADO' &&
-        currentOrder.productoId
-      ) {
-
-        const prod = this.products.find(
-          p => Number(p.id) === Number(currentOrder.productoId)
-        );
-
-        if (prod) {
-
-          const qty = currentOrder.cantidad || 1;
-          const updatedStock = Math.max(0, prod.stock - qty);
-
-          try {
-
-            await firstValueFrom(
-              this.ordersService.updateProduct(
-                prod.id,
-                { ...prod, stock: updatedStock }
-              )
-            );
-
-            if (!this.hasCurrentSession()) return;
-
-            this.products = this.products.map(item =>
-              item.id === prod.id
-                ? { ...item, stock: updatedStock }
-                : item
-            );
-
-          } catch (err) {
-
-            stockSyncFailed = true;
-
-            console.error('Error al sincronizar stock:', err);
-
-            this.openAlertModal(
-              'Actualizacion parcial',
-              `El Pedido #${id} cambio de estado, pero no se pudo confirmar el stock. Revise el inventario antes de continuar.`
-            );
-
-          }
-
-          this.loadProducts();
-
-        }
-      }
-
-      if (!stockSyncFailed) { this.notifySuccess('Estado actualizado', 'El estado del pedido fue actualizado correctamente.'); }
-
-      this.loadOrders();
-
-    });
+    this.orderAdmin.advanceStatus(this.orderAdminContext, order);
   }
 
   cancelOrder(order: ExtendedOrder): void {
-
-    if (
-      !this.isAdmin ||
-      this.isMutationBusy ||
-      !order.id
-    ) {
-      return;
-    }
-
-    const id = order.id;
-
-    const currentOrder = this.orders.find(
-      item => item.id === id
-    );
-
-    if (!currentOrder) return;
-
-    const estado =
-      (currentOrder.estado || '').toUpperCase();
-
-    if (
-      estado === 'ENTREGADO' ||
-      estado === 'CANCELADO'
-    ) {
-      return;
-    }
-
-    void this.runMutation('order', async () => {
-
-      try {
-
-        await firstValueFrom(
-          this.ordersService.updateStatus(id, 'CANCELADO')
-        );
-
-        if (!this.hasCurrentSession()) return;
-
-        this.orders = this.orders.map(item =>
-          item.id === id
-            ? { ...item, estado: 'CANCELADO' }
-            : item
-        );
-
-        this.logSessionEvent(
-          'OrderCancelled',
-          `Pedido #${id} (${currentOrder.cliente}) fue cancelado`
-        );
-
-        this.notifySuccess('Pedido cancelado', 'El pedido fue cancelado correctamente.');
-
-        this.loadOrders();
-
-      } catch (err) {
-
-        console.error('Error al cancelar pedido:', err);
-
-        this.openAlertModal(
-          'Error',
-          `No se pudo confirmar la cancelacion del Pedido #${id}.`
-        );
-
-      }
-    });
+    this.orderAdmin.cancelOrder(this.orderAdminContext, order);
   }
 
   deleteOrder(id?: number): void {
-
-    if (
-      !this.isAdmin ||
-      this.isMutationBusy ||
-      !id ||
-      !this.orders.some(item => item.id === id)
-    ) {
-      return;
-    }
-
-    const orderId = id;
-
-    this.openConfirmModal(
-      'Confirmar eliminacion',
-      `¿Esta seguro de eliminar permanentemente el Pedido #${orderId} de la base de datos?`,
-
-      () => {
-
-        if (
-          !this.isAdmin ||
-          this.isMutationBusy ||
-          !this.orders.some(item => item.id === orderId)
-        ) {
-          return;
-        }
-
-        void this.runMutation('order', async () => {
-
-          try {
-
-            await firstValueFrom(
-              this.ordersService.deleteOrder(orderId)
-            );
-
-            if (!this.hasCurrentSession()) return;
-
-            this.orders = this.orders.filter(
-              item => item.id !== orderId
-            );
-
-            this.logSessionEvent(
-              'OrderDeleted',
-              `Pedido #${orderId} eliminado de Neon DB`
-            );
-
-            this.notifySuccess('Pedido eliminado', 'El pedido fue eliminado correctamente.');
-
-            this.loadOrders();
-
-          } catch (err) {
-
-            console.error('Error al eliminar pedido:', err);
-
-            this.openAlertModal(
-              'Error',
-              `No se pudo confirmar la eliminacion del Pedido #${orderId}.`
-            );
-
-          }
-        });
-      }
-    );
+    this.orderAdmin.deleteOrder(this.orderAdminContext, id);
   }
 
   private canEditOrderItems(order: ExtendedOrder): boolean {
-
-    if ((order.estado || '').toUpperCase() !== 'CREADO') {
-      return false;
-    }
-
-    if (!this.products.some(p => p.id === order.productoId)) {
-      return false;
-    }
-
-    if (
-      typeof order.cantidad !== 'number' ||
-      !Number.isSafeInteger(order.cantidad) ||
-      order.cantidad <= 0
-    ) {
-      return false;
-    }
-
-    if (
-      [
-        order.items,
-        order.productos,
-        order.orderItems,
-        order.parsedItems
-      ].some(items =>
-        Array.isArray(items) && items.length > 0
-      )
-    ) {
-      return false;
-    }
-
-    const detail = (order.detalleProductos || '').trim();
-
-    const name =
-      order.productoNombre ||
-      this.products.find(
-        p => p.id === order.productoId
-      )?.nombre;
-
-    return !detail ||
-      detail === `${name} (x${order.cantidad})`;
+    return this.orderAdmin.canEditOrderItems(this.orderAdminContext, order);
   }
 
   startEdit(order: ExtendedOrder): void {
-
-    if (
-      !this.isAdmin ||
-      this.isMutationBusy ||
-      !order.id
-    ) {
-      return;
-    }
-
-    this.editingOrderId = order.id;
-
-    this.editingOrderSnapshot = { ...order };
-
-    this.editOrderItemsAllowed =
-      this.canEditOrderItems(order);
-
-    this.editCliente = order.cliente;
-    this.editProductId = order.productoId ?? null;
-    this.editCantidad = order.cantidad ?? 1;
-    this.editMonto = order.monto ?? order.total ?? 0;
-    this.editErrorMessage = '';
+    this.orderAdmin.startEdit(this.orderAdminContext, order);
   }
 
   onEditProductOrCantidadChange(): void {
-    this.editErrorMessage = '';
-    this.recalculateEditMonto();
+    this.orderAdmin.onEditProductOrCantidadChange(this.orderAdminContext);
   }
 
   recalculateEditMonto(): void {
-
-    const original = this.editingOrderSnapshot;
-
-    if (!original) return;
-
-    if (
-      !this.editOrderItemsAllowed ||
-      (
-        this.editProductId === (original.productoId ?? null) &&
-        this.editCantidad === (original.cantidad ?? 1)
-      )
-    ) {
-      this.editMonto =
-        original.monto ?? original.total ?? 0;
-
-      return;
-    }
-
-    const prod = this.products.find(
-      p => p.id === this.editProductId
-    );
-
-    this.editMonto = calculateOrderTotal(
-      prod,
-      this.editCantidad
-    ) ?? 0;
+    this.orderAdmin.recalculateEditMonto(this.orderAdminContext);
   }
 
   cancelEdit(): void {
-
-    if (this.isMutationBusy) return;
-
-    this.editingOrderId = null;
-    this.editingOrderSnapshot = null;
-    this.editOrderItemsAllowed = false;
-    this.editErrorMessage = '';
+    this.orderAdmin.cancelEdit(this.orderAdminContext);
   }
 
   saveEdit(order: ExtendedOrder): void {
+    this.orderAdmin.saveEdit(this.orderAdminContext, order);
+  }
 
-    if (
-      !this.isAdmin ||
-      this.isMutationBusy ||
-      !order.id ||
-      this.editingOrderId !== order.id ||
-      !this.editingOrderSnapshot
-    ) {
-      return;
-    }
 
-    this.editErrorMessage = '';
-
-    if (!this.editCliente.trim()) {
-      this.editErrorMessage =
-        'Debe ingresar una empresa o cliente valido.';
-      return;
-    }
-
-    const original = this.editingOrderSnapshot;
-
-    const itemsChanged =
-      this.editProductId !== (original.productoId ?? null) ||
-      this.editCantidad !== (original.cantidad ?? 1);
-
-    const updatedOrder: ExtendedOrder = {
-      ...order,
-      cliente: this.editCliente.trim()
+  private get productAdminContext(): ProductAdminContext {
+    return {
+      state: this,
+      cdr: this.cdr,
+      sessionEnded$: this.sessionEnded$,
+      hasCurrentSession: () => this.hasCurrentSession(),
+      logSessionEvent: (evento, detalle) =>
+        this.logSessionEvent(evento, detalle),
+      notifySuccess: (titulo, mensaje) =>
+        this.notifySuccess(titulo, mensaje),
+      runMutation: (type, action) =>
+        this.runMutation(type, action)
     };
-
-    if (itemsChanged) {
-
-      if (
-        !this.editOrderItemsAllowed ||
-        !this.canEditOrderItems(order)
-      ) {
-        this.editErrorMessage =
-          'Este pedido conserva sus productos, cantidades y monto originales.';
-
-        return;
-      }
-
-      const prod = this.products.find(
-        p => p.id === this.editProductId
-      );
-
-      if (!prod) {
-        this.editErrorMessage =
-          'Debe seleccionar un producto existente del catalogo.';
-        return;
-      }
-
-      const validation = validateOrderSelection(
-        prod,
-        this.editCantidad
-      );
-
-      if (validation.ok === false) {
-        this.editErrorMessage = validation.error;
-        return;
-      }
-
-      Object.assign(updatedOrder, {
-        productoId: prod.id,
-        productoNombre: prod.nombre,
-        cantidad: this.editCantidad,
-        monto: validation.total,
-        total: validation.total,
-        detalleProductos:
-          `${prod.nombre} (x${this.editCantidad})`
-      });
-    }
-
-    this.isSavingOrder = true;
-
-    this.ordersService.updateOrder(
-      order.id,
-      updatedOrder
-    ).pipe(
-
-      takeUntil(this.sessionEnded$),
-      finalize(() => {
-        this.isSavingOrder = false;
-        this.cdr.markForCheck();
-      })
-
-    ).subscribe({
-
-      next: () => {
-        if (!this.hasCurrentSession()) return;
-
-        this.logSessionEvent(
-          'OrderUpdated',
-          `Pedido #${order.id} actualizado (${updatedOrder.cliente})`
-        );
-
-        this.editingOrderId = null;
-        this.editingOrderSnapshot = null;
-        this.editOrderItemsAllowed = false;
-
-        this.notifySuccess('Pedido actualizado', 'Los cambios del pedido fueron guardados correctamente.');
-
-        this.loadOrders();
-        this.loadProducts();
-      },
-
-      error: (err) => {
-        if (!this.hasCurrentSession()) return;
-
-        console.error(
-          'Error al actualizar pedido:',
-          err
-        );
-
-        this.editErrorMessage =
-          'No se pudo confirmar la actualizacion. Verifica la conexion y sincroniza antes de reintentar.';
-
-        this.openAlertModal(
-          'Error al guardar',
-          this.editErrorMessage
-        );
-
-        this.cdr.markForCheck();
-      }
-
-    });
   }
 
   toggleProdForm(): void {
-    if (!this.isAdmin || this.isMutationBusy) return;
-    this.showProdForm = !this.showProdForm;
-    this.prodErrorMessage = '';
+    this.productAdmin.toggleProdForm(this.productAdminContext);
   }
 
   createProduct(): void {
-
-    if (!this.isAdmin || this.isMutationBusy) return;
-
-    this.prodErrorMessage = '';
-
-    const validation = validateProductForm({
-      nombre: this.newProdNombre,
-      precio: this.newProdPrecio,
-      stock: this.newProdStock,
-      imagenUrl: this.newProdImagenUrl
-    });
-
-    if (validation) {
-      this.prodErrorMessage = validation;
-      return;
-    }
-
-    const imagenUrl = this.newProdImagenUrl.trim();
-
-    const payload: Partial<Product> = {
-      nombre: this.newProdNombre.trim(),
-      categoria: this.newProdCategoria.trim() || 'General',
-      precio: Number(this.newProdPrecio),
-      stock: Number(this.newProdStock),
-      imagenUrl: imagenUrl || undefined,
-      descripcion:
-        this.newProdDescripcion.trim() || undefined
-    };
-
-    this.isSavingProduct = true;
-
-    this.ordersService.createProduct(payload).pipe(
-      takeUntil(this.sessionEnded$),
-      finalize(() => {
-        this.isSavingProduct = false;
-        this.cdr.markForCheck();
-      })
-    ).subscribe({
-
-      next: (created) => {
-        if (!this.hasCurrentSession()) return;
-
-
-        this.logSessionEvent(
-          'ProductCreated',
-          `Producto "${created.nombre}" agregado al catalogo de Neon DB`
-        );
-
-        this.newProdNombre = '';
-        this.newProdCategoria = '';
-        this.newProdPrecio = null;
-        this.newProdStock = null;
-        this.newProdImagenUrl = '';
-        this.newProdDescripcion = '';
-
-        this.showProdForm = false;
-
-        this.notifySuccess('Producto creado', 'El producto fue agregado al catalogo correctamente.');
-
-        this.loadProducts();
-      },
-
-      error: (err) => {
-        if (!this.hasCurrentSession()) return;
-
-
-        this.prodErrorMessage =
-          'No se pudo confirmar el registro del producto. Sincroniza antes de volver a intentarlo.';
-
-        console.error(err);
-        this.cdr.markForCheck();
-      }
-
-    });
+    this.productAdmin.createProduct(this.productAdminContext);
   }
 
   startEditProduct(prod: Product): void {
-
-    if (!this.isAdmin || this.isMutationBusy) return;
-
-    this.editingProductId = prod.id;
-    this.editProdErrorMessage = '';
-
-    this.editProdNombre = prod.nombre;
-    this.editProdCategoria = prod.categoria || '';
-    this.editProdPrecio = prod.precio;
-    this.editProdStock = prod.stock;
-    this.editProdImagenUrl = prod.imagenUrl || '';
-    this.editProdDescripcion = prod.descripcion || '';
+    this.productAdmin.startEditProduct(this.productAdminContext, prod);
   }
 
   cancelEditProduct(): void {
-
-    if (this.isMutationBusy) return;
-
-    this.editingProductId = null;
-    this.editProdErrorMessage = '';
+    this.productAdmin.cancelEditProduct(this.productAdminContext);
   }
 
   saveEditProduct(prod: Product): void {
-
-    if (
-      !this.isAdmin ||
-      this.isMutationBusy ||
-      this.editingProductId !== prod.id
-    ) {
-      return;
-    }
-
-    this.editProdErrorMessage = '';
-
-    const validation = validateProductForm({
-      nombre: this.editProdNombre,
-      precio: this.editProdPrecio,
-      stock: this.editProdStock,
-      imagenUrl: this.editProdImagenUrl
-    });
-
-    if (validation) {
-      this.editProdErrorMessage = validation;
-      return;
-    }
-
-    const imagenUrl = this.editProdImagenUrl.trim();
-
-    const payload: Partial<Product> = {
-      id: prod.id,
-      nombre: this.editProdNombre.trim(),
-      categoria: this.editProdCategoria.trim() || 'General',
-      precio: Number(this.editProdPrecio),
-      stock: Number(this.editProdStock),
-      imagenUrl: imagenUrl || undefined,
-      descripcion:
-        this.editProdDescripcion.trim() || undefined
-    };
-
-    this.isSavingProduct = true;
-
-    this.ordersService.updateProduct(
-      prod.id,
-      payload
-    ).pipe(
-      takeUntil(this.sessionEnded$),
-      finalize(() => {
-        this.isSavingProduct = false;
-        this.cdr.markForCheck();
-      })
-    ).subscribe({
-
-      next: () => {
-        if (!this.hasCurrentSession()) return;
-
-        this.logSessionEvent(
-          'ProductUpdated',
-          `Producto #${prod.id} (${payload.nombre}) actualizado en Neon DB`
-        );
-
-        this.editingProductId = null;
-        this.editProdErrorMessage = '';
-
-        this.notifySuccess('Producto actualizado', 'Los cambios del producto fueron guardados correctamente.');
-
-        this.loadProducts();
-      },
-
-      error: (err) => {
-        if (!this.hasCurrentSession()) return;
-
-        console.error(
-          'Error al actualizar producto en Neon DB:',
-          err
-        );
-
-        this.editProdErrorMessage =
-          'No se pudo actualizar el producto en Neon PostgreSQL.';
-
-        this.openAlertModal(
-          'Error al Guardar',
-          this.editProdErrorMessage
-        );
-
-        this.cdr.markForCheck();
-      }
-
-    });
+    this.productAdmin.saveEditProduct(this.productAdminContext, prod);
   }
 
   deleteProduct(id: number): void {
-
-    if (!this.isAdmin || this.isMutationBusy) return;
-
-    const prod = this.products.find(p => p.id === id);
-
-    if (!prod) return;
-
-    const hasActiveOrders = () => this.orders.some(
-      o =>
-        Number(o.productoId) === Number(id) &&
-        !['ENTREGADO', 'CANCELADO'].includes(
-          (o.estado || '').toUpperCase()
-        )
-    );
-
-    if (hasActiveOrders()) {
-
-      this.openAlertModal(
-        'Accion bloqueada',
-        `No se puede eliminar "${prod.nombre}" porque tiene pedidos en curso.`
-      );
-
-      return;
-    }
-
-    this.openConfirmModal(
-      'Confirmar eliminacion',
-      `¿Esta seguro de eliminar "${prod.nombre}" de Neon PostgreSQL?`,
-
-      () => {
-
-        if (
-          !this.isAdmin ||
-          this.isMutationBusy ||
-          !this.products.some(item => item.id === id)
-        ) {
-          return;
-        }
-
-        if (hasActiveOrders()) {
-
-          this.openAlertModal(
-            'Accion bloqueada',
-            'El producto tiene pedidos en curso.'
-          );
-
-          return;
-        }
-
-        void this.runMutation('product', async () => {
-
-          try {
-
-            await firstValueFrom(
-              this.ordersService.deleteProduct(id)
-            );
-
-            if (!this.hasCurrentSession()) return;
-
-            this.products = this.products.filter(
-              item => item.id !== id
-            );
-
-            this.logSessionEvent(
-              'ProductDeleted',
-              `Producto #${id} (${prod.nombre}) eliminado del catalogo`
-            );
-
-            this.notifySuccess('Producto eliminado', 'El producto fue eliminado del catalogo correctamente.');
-
-            this.loadProducts();
-
-          } catch (err) {
-
-            console.error('Error al eliminar producto:', err);
-
-            this.openAlertModal(
-              'Error',
-              `No se pudo confirmar la eliminacion de "${prod.nombre}".`
-            );
-
-          }
-        });
-      }
-    );
-  }
-
-  get validOrders(): ExtendedOrder[] {
-    return getValidOrders(this.orders);
-  }
-
-  getTotalSales(): number {
-    return sumOrderAmounts(this.validOrders);
-  }
-
-  getActiveOrdersCount(): number {
-    return countActiveOrders(this.orders);
-  }
-
-  getCompletedOrdersCount(): number {
-    return countCompletedOrders(this.orders);
-  }
-
-  getAverageTicket(): number {
-    return averageOrderAmount(this.validOrders);
-  }
-
-  get unifiedAuditLogs(): AuditLog[] {
-    return mergeOrderAuditLogs(
-      this.orders,
-      this.sessionAuditLogs,
-      order => this.getOrderSummaryLabel(order)
-    );
+    this.productAdmin.deleteProduct(this.productAdminContext, id);
   }
 
   login(): void {
